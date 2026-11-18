@@ -2,7 +2,7 @@
 
 An AI-assisted game repair system that lets players report gameplay bugs, try candidate fixes, and submit verified repairs for developer review without writing or modifying code.
 
-**Status: Draft MVP plan.** This README describes the intended product. The repository currently contains a Streamlit number-guessing game and tests as a starting point; the repair workflow below is planned functionality.
+**Status: Milestone 1 implemented; repair system planned.** The repository contains a testable Streamlit number-guessing game that intentionally retains three reported bug groups: reversed hints, incorrect scoring, and attempt-count/banner errors. The repair workflow below is planned functionality.
 
 ## The Idea
 
@@ -61,8 +61,17 @@ Start the Streamlit game:
 python -m streamlit run app.py
 ```
 
-Run the existing tests:
+Install development dependencies and run the ordinary behavior tests:
 
 ```bash
-python -m pytest
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
 ```
+
+Reproduce the intentionally retained bugs separately:
+
+```bash
+python -m pytest verification/known_bugs -q --tb=short
+```
+
+The known-bug suite is expected to report **7 failures** on this demo. See [known bugs and reproduction steps](docs/known-bugs.md) for the intended behavior and how these checks will validate future repairs.
