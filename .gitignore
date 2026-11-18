@@ -28,6 +28,18 @@ pip-wheel-metadata/
 htmlcov/
 nosetests.xml
 coverage.xml
+.hypothesis/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+
+# Python build outputs
+build/
+dist/
+
+# Local planning notes
+/docs/commit-plan.md
 
 # Logs
 *.log
