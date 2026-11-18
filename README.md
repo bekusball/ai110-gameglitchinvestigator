@@ -1,54 +1,68 @@
-# 🎮 Game Glitch Investigator: The Impossible Guesser
+﻿# Game Glitch Investigator
 
-## 🚨 The Situation
+An AI-assisted game repair system that lets players report gameplay bugs, try candidate fixes, and submit verified repairs for developer review without writing or modifying code.
 
-You asked an AI to build a simple "Number Guessing Game" using Streamlit.
-It wrote the code, ran away, and now the game is unplayable. 
+**Status: Draft MVP plan.** This README describes the intended product. The repository currently contains a Streamlit number-guessing game and tests as a starting point; the repair workflow below is planned functionality.
 
-- You can't win.
-- The hints lie to you.
-- The secret number seems to have commitment issues.
+## The Idea
 
-## 🛠️ Setup
+When a player encounters broken game logic or unexpected state, they should be able to describe the problem from inside the game. AI investigates the report using relevant diagnostic context and authorized source code, creates a regression test, and proposes a fix.
 
-1. Install dependencies: `pip install -r requirements.txt`
-2. Run the broken app: `python -m streamlit run app.py`
+If automated checks pass, the player receives a temporary private preview to try the repaired game. A confirmed fix goes to the developer with the code changes, test evidence, and player feedback. The developer decides whether to integrate it.
 
-## 🕵️‍♂️ Your Mission
+## Who It Is For
 
-1. **Play the game.** Open the "Developer Debug Info" tab in the app to see the secret number. Try to win.
-2. **Find the State Bug.** Why does the secret number change every time you click "Submit"? Ask ChatGPT: *"How do I keep a variable from resetting in Streamlit when I click a button?"*
-3. **Fix the Logic.** The hints ("Higher/Lower") are wrong. Fix them.
-4. **Refactor & Test.** - Move the logic into `logic_utils.py`.
-   - Run `pytest` in your terminal.
-   - Keep fixing until all tests pass!
+- **Players:** Report problems and verify candidate fixes through the game interface, without managing code.
+- **Developers:** Review proposed repairs and supporting evidence, then approve or reject them while retaining control over integration and releases.
 
-## 📝 Document Your Experience
+## Planned Workflow
 
-- [ ] Describe the game's purpose.
-- [ ] Detail which bugs you found.
-- [ ] Explain what fixes you applied.
+1. **Report:** The player describes the bug in an accessible in-game form. Relevant diagnostic context is captured automatically, excluding sensitive information.
+2. **Investigate:** AI examines the report, game state, and authorized source code to identify a probable cause.
+3. **Test and repair:** AI creates a regression test, implements a candidate patch, and runs regression and existing automated tests. If it cannot produce a validated candidate, the system explains why.
+4. **Preview:** A passing candidate is deployed in isolation to an access-controlled, temporary playable URL.
+5. **Verify:** The player marks the issue as resolved or provides feedback. Unresolved reports can receive another repair attempt within a fixed limit.
+6. **Review:** Confirmed candidates appear in an authenticated developer dashboard with the report, code diff, test results, preview, and player feedback. The developer approves or rejects the repair.
 
-## 📸 Demo Walkthrough
+## MVP Scope and Boundaries
 
-Describe your fixed game in numbered steps so a reader can follow along without watching a video:
+- Support one source-integrated game, focused on gameplay logic and state-management bugs.
+- Keep candidate changes separate from the live game throughout the repair process.
+- Limit automated repair attempts per report.
+- Isolate candidate execution and preview deployments.
+- Give the AI only authorized access, without unrestricted infrastructure or secret access.
+- Require developer approval before integration, with no automatic merging or production deployment.
 
-1. <!-- Describe this step -->
-2. <!-- Describe this step -->
-3. <!-- Describe this step -->
-4. <!-- Describe this step -->
-5. <!-- Add more steps as needed -->
+Repairing arbitrary external games, multiplayer synchronization, network infrastructure bugs, UI redesign, new gameplay features, and multi-game support are outside the initial scope.
 
-**Screenshot** *(optional)*: <!-- Insert a screenshot of your fixed, winning game here -->
+## What Success Looks Like
 
-## 🧪 Test Results
+A nontechnical player can report a supported bug, receive a tested playable candidate or a clear failure explanation, and confirm whether the issue is fixed. Confirmed candidates reach the developer with enough evidence to make a review decision, while the original live game remains unchanged.
 
+We plan to track:
+
+- The percentage of supported reports that produce validated candidates.
+- The percentage of candidate fixes confirmed by players.
+- The percentage of submitted fixes approved by developers.
+- Time from bug submission to playable candidate.
+- The percentage of approved fixes that introduce regressions.
+
+## Run the Current Game
+
+Install dependencies:
+
+```bash
+pip install -r requirements.txt
 ```
-# Paste your pytest output here, e.g.:
-# pytest tests/
-# ========================= X passed in 0.XXs =========================
+
+Start the Streamlit game:
+
+```bash
+python -m streamlit run app.py
 ```
 
-## 🚀 Stretch Features
+Run the existing tests:
 
-- [ ] [If you choose to complete Challenge 4, describe the Enhanced UI changes here — a screenshot is optional]
+```bash
+python -m pytest
+```
