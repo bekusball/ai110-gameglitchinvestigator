@@ -76,4 +76,4 @@ python -m pytest verification/known_bugs -q --tb=short
 
 The known-bug suite is expected to report **7 failures** on this demo. See [known bugs and reproduction steps](docs/known-bugs.md) for the intended behavior and how these checks will validate future repairs.
 
-For the first Milestone 2 step, see the [diagnostic snapshot manual checkpoint](docs/diagnostic-snapshots.md). It includes a runnable demonstration of captured game state and recent events; report submission and storage come later.
+For Milestone 2, see the [diagnostic snapshot checkpoint](docs/diagnostic-snapshots.md) and [durable report storage checkpoint](docs/report-storage.md). Both include runnable demonstrations. Recovery-code access and the in-game reporting form come later.

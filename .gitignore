@@ -41,6 +41,9 @@ dist/
 # Local planning notes
 /docs/commit-plan.md
 
+# Local report databases, journals, and manual-check receipts
+/.local/
+
 # Logs
 *.log
 
