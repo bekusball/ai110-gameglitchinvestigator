@@ -1,4 +1,4 @@
-"""Internal report persistence. Caller authentication belongs to the next step."""
+"""Internal persistence for players and reports."""
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -11,7 +11,7 @@ from uuid import uuid4
 from repair.diagnostics import capture_snapshot
 
 
-DATABASE_VERSION = 1
+DATABASE_VERSION = 2
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[1] / ".local" / "reports.sqlite3"
 
 
@@ -78,8 +78,8 @@ def _report(row: sqlite3.Row | None) -> dict[str, Any]:
 class ReportStore:
     """Short-lived connections and atomic writes to one local database.
 
-    Owner IDs scope queries, but are not credentials. This repository is for
-    trusted internal callers until the recovery-code service is implemented.
+    Owner IDs scope queries. Player access goes through ReportService, which
+    resolves ownership from a recovery code.
     """
 
     def __init__(self, path=None, *, timeout=2.0):
@@ -116,9 +116,11 @@ class ReportStore:
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == DATABASE_VERSION:
+            if version == 1:
+                self._add_recovery_codes(db)
+            if version in (1, DATABASE_VERSION):
                 # Catch incomplete or unrelated tables without resetting them.
-                db.execute("SELECT id, created_at FROM players LIMIT 0")
+                db.execute("SELECT id, created_at, recovery_code_hash FROM players LIMIT 0")
                 db.execute("""SELECT id, owner_id, submission_id, created_at,
                               description, expected_behavior, snapshot_json, status
                               FROM reports LIMIT 0""")
@@ -144,15 +146,34 @@ class ReportStore:
                 UNIQUE(owner_id, submission_id)
             )""")
             db.execute("CREATE INDEX reports_by_owner_time ON reports(owner_id, created_at DESC, id DESC)")
-            db.execute("PRAGMA user_version = 1")
+            self._add_recovery_codes(db)
 
-    def create_player(self):
+    @staticmethod
+    def _add_recovery_codes(db):
+        # Existing internal demo identities get NULL and retain their reports.
+        db.execute("""ALTER TABLE players ADD COLUMN recovery_code_hash BLOB
+            CHECK(recovery_code_hash IS NULL OR
+                (typeof(recovery_code_hash) = 'blob' AND length(recovery_code_hash) = 32))""")
+        db.execute("CREATE UNIQUE INDEX players_by_recovery_hash ON players(recovery_code_hash)")
+        db.execute(f"PRAGMA user_version = {DATABASE_VERSION}")
+
+    def create_player(self, *, recovery_code_hash: bytes | None = None) -> dict[str, str]:
+        if recovery_code_hash is not None and (
+            not isinstance(recovery_code_hash, bytes) or len(recovery_code_hash) != 32
+        ):
+            raise ValueError("Invalid recovery code hash")
         player = {"id": str(uuid4()), "created_at": _utc_now()}
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("INSERT INTO players(id, created_at) VALUES (?, ?)",
-                       (player["id"], player["created_at"]))
+            db.execute("INSERT INTO players(id, created_at, recovery_code_hash) VALUES (?, ?, ?)",
+                       (player["id"], player["created_at"], recovery_code_hash))
         return player
+
+    def find_player_by_recovery_hash(self, recovery_code_hash: bytes) -> str | None:
+        with self._connection() as db:
+            row = db.execute("SELECT id FROM players WHERE recovery_code_hash = ?",
+                             (recovery_code_hash,)).fetchone()
+        return row["id"] if row is not None else None
 
     def get_player(self, player_id):
         player_id = _text(player_id, "player_id", 128)

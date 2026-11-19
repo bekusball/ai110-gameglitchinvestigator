@@ -57,7 +57,7 @@ def test_player_and_report_survive_reopening_database(tmp_path):
     assert player["id"] == owner_id
     assert reopened.get_report(owner_id, report["id"]) == report
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
 def test_identical_retry_returns_original_id_and_timestamp(tmp_path):
@@ -235,7 +235,7 @@ def test_submission_never_reports_success_with_a_missing_saved_row(tmp_path):
     assert len(store.list_reports(owner_id)) == 1
 
 
-@pytest.mark.parametrize("version", [0, 2, 99])
+@pytest.mark.parametrize("version", [0, 3, 99])
 def test_unrecognized_database_is_not_reset(tmp_path, version):
     path = tmp_path / "existing.sqlite3"
     with sqlite3.connect(path) as db:

@@ -1,9 +1,9 @@
 # Durable Report Storage — M2, Step 04
 
-This step adds local SQLite persistence in [repair/storage.py](../repair/storage.py).
-It is an internal repository, not an authenticated player interface. Recovery
-codes come in step 05; the in-game report form comes in step 06. The game itself
-does not open a report database yet.
+This page documents the original step 04 SQLite schema. The internal storage
+implementation is in [repair/storage.py](../repair/storage.py). Step 05 adds the
+hash column and upgrades existing databases as described in [Player Report
+Recovery](report-recovery.md).
 
 ## Stored Data and Behavior
 
