@@ -1,8 +1,8 @@
 # Player Report Recovery
 
 Step 05 adds a private recovery code for each player. A player can use the
-same code to retrieve all their saved reports after restarting the app. The
-in-game form and recovery field arrive in step 06.
+same code to retrieve all their saved reports after restarting the app. See
+[in-game reporting](in-game-reporting.md) for how players use their code.
 
 `ReportService.create_identity()` generates 32 random bytes using Python’s
 `secrets` module. It returns the code as `ggi_` followed by 64 hexadecimal

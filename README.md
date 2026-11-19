@@ -2,7 +2,7 @@
 
 An AI-assisted game repair system that lets players report gameplay bugs, try candidate fixes, and submit verified repairs for developer review without writing or modifying code.
 
-**Status: Milestone 1 implemented; repair system planned.** The repository contains a testable Streamlit number-guessing game that intentionally retains three reported bug groups: reversed hints, incorrect scoring, and attempt-count/banner errors. The repair workflow below is planned functionality.
+**Status: Local bug reporting is available.** Players can submit a report in the Streamlit game and restore their report history with a private recovery code. The demo still includes the three known bug groups so players have something to report. AI investigation, playable previews, and developer review are planned.
 
 ## The Idea
 
@@ -58,7 +58,7 @@ pip install -r requirements.txt
 Start the Streamlit game:
 
 ```bash
-python -m streamlit run app.py
+python -m streamlit run app.py --server.address 127.0.0.1
 ```
 
 Install development dependencies and run the ordinary behavior tests:
@@ -76,4 +76,6 @@ python -m pytest verification/known_bugs -q --tb=short
 
 The known-bug suite is expected to report **7 failures** on this demo. See [known bugs and reproduction steps](docs/known-bugs.md) for the intended behavior and how these checks will validate future repairs.
 
-Milestone 2 includes runnable demonstrations for [diagnostic snapshots](docs/diagnostic-snapshots.md), [report storage](docs/report-storage.md), and [private recovery codes](docs/report-recovery.md). The in-game reporting form comes in the next step.
+Use **Report a bug** below the game. Save the private recovery code to open your history under **My reports** or retrieve it from the terminal with `python -m scripts.report_history`. See the [reporting guide and manual checkpoint](docs/in-game-reporting.md).
+
+Milestone 2 also includes runnable demonstrations for [diagnostic snapshots](docs/diagnostic-snapshots.md), [report storage](docs/report-storage.md), and [private recovery codes](docs/report-recovery.md).

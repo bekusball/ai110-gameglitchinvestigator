@@ -3,6 +3,7 @@ import streamlit as st
 from game_state import ATTEMPT_LIMITS, new_round, submit_guess
 from logic_utils import get_range_for_difficulty, parse_guess
 from repair.diagnostics import capture_game_state, record_guess
+from repair.report_ui import render_reporting
 
 
 st.set_page_config(page_title="Glitchy Guesser", page_icon="🎮")
@@ -66,9 +67,7 @@ if state["status"] != "playing":
         st.success("You already won. Start a new game to play again.")
     else:
         st.error("Game over. Start a new game to try again.")
-    st.stop()
-
-if submit:
+elif submit:
     before = capture_game_state(state)
     outcome, message = submit_guess(state, raw_guess)
     rejection = None
@@ -105,5 +104,5 @@ if submit:
                 f"Score: {state['score']}"
             )
 
-st.divider()
+render_reporting(state, st.session_state.diagnostic_events)
 st.caption("Built by an AI that claims this code is production-ready.")

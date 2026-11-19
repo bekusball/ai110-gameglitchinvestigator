@@ -20,9 +20,9 @@ The current app displays the direction message, not a separate Too High/Too Low 
 
 | Bug | Code responsible | Correct-behavior checks |
 | --- | --- | --- |
-| BUG-001: reversed hints | [Hint message mapping](../logic_utils.py#L33) reverses the directions; [hint rendering](../app.py#L93) displays that message. | [Both hint directions](../verification/known_bugs/test_reported_bugs.py#L41) |
+| BUG-001: reversed hints | [Hint message mapping](../logic_utils.py#L33) reverses the directions; [hint rendering](../app.py#L92) displays that message. | [Both hint directions](../verification/known_bugs/test_reported_bugs.py#L41) |
 | BUG-002: incorrect scoring | [Wrong-guess scoring](../logic_utils.py#L47) rewards even-numbered high guesses. [Win scoring](../logic_utils.py#L44) subtracts an extra attempt; the [initial counter](../game_state.py#L18) and [increment before scoring](../game_state.py#L41) compound the first-win shortfall. | [First wrong guess](../verification/known_bugs/test_reported_bugs.py#L50), [six wrong guesses](../verification/known_bugs/test_reported_bugs.py#L56), [first-guess win](../verification/known_bugs/test_reported_bugs.py#L63) |
-| BUG-003: attempt count and banner mismatch | [Round initialization](../game_state.py#L18) starts attempts at 1; the [loss threshold](../game_state.py#L49) ends the round early. The [banner](../app.py#L34) renders before [submission processing](../app.py#L71), leaving its count stale alongside the [game-over message](../app.py#L101). | [Eight real guesses](../verification/known_bugs/test_reported_bugs.py#L69), [banner agrees with game over](../verification/known_bugs/test_reported_bugs.py#L78) |
+| BUG-003: attempt count and banner mismatch | [Round initialization](../game_state.py#L18) starts attempts at 1; the [loss threshold](../game_state.py#L49) ends the round early. The [banner](../app.py#L35) renders before [submission processing](../app.py#L70), leaving its count stale alongside the [game-over message](../app.py#L100). | [Eight real guesses](../verification/known_bugs/test_reported_bugs.py#L69), [banner agrees with game over](../verification/known_bugs/test_reported_bugs.py#L78) |
 
 ## Reproduce in the Game
 
