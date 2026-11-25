@@ -2,7 +2,7 @@
 
 An AI-assisted game repair system that lets players report gameplay bugs, try candidate fixes, and submit verified repairs for developer review without writing or modifying code.
 
-**Status: Local bug reporting is available.** Players can submit a report in the Streamlit game and restore their report history with a private recovery code. The demo still includes the three known bug groups so players have something to report. AI investigation, playable previews, and developer review are planned.
+**Status: Local bug reporting and a developer CLI inbox are available.** Players can submit a report in the Streamlit game and restore their report history with a private recovery code. Developers can inspect reports and frozen diagnostics using a separate private key. The demo still includes the three known bug groups so players have something to report. Automated investigation, playable previews, and developer approval/rejection are planned.
 
 ## The Idea
 
@@ -79,3 +79,5 @@ The known-bug suite is expected to report **7 failures** on this demo. See [know
 Use **Report a bug** below the game. Save the private recovery code to open your history under **My reports** or retrieve it from the terminal with `python -m scripts.report_history`. See the [reporting guide and manual checkpoint](docs/in-game-reporting.md).
 
 Milestone 2 also includes runnable demonstrations for [diagnostic snapshots](docs/diagnostic-snapshots.md), [report storage](docs/report-storage.md), and [private recovery codes](docs/report-recovery.md).
+
+For developer access, run `python -m scripts.developer_inbox init` once, save the generated key, then use `python -m scripts.developer_inbox list` or `python -m scripts.developer_inbox show REPORT_ID`. See the [developer inbox setup and manual checkpoint](docs/developer-inbox.md) and [repair architecture with UML diagrams](docs/repair-architecture.md). The inbox is read-only; automatic investigation comes next.
