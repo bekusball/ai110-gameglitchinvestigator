@@ -209,7 +209,8 @@ def test_fresh_session_recovers_its_own_history_without_showing_diagnostics(data
 
 def test_refresh_reports_shows_worker_outcome_without_changing_round(database):
     app = start_game()
-    guess(app, 90)
+    with patch("logic_utils.get_hint_message", return_value="📈 Go HIGHER!"):
+        guess(app, 90)
     click(app, "Report a bug")
     describe(app, "The hint was backwards.")
     click(app, "Submit report")

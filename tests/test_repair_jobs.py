@@ -21,14 +21,18 @@ from repair.worker import process_one
 from scripts import developer_inbox, report_history
 
 
+REVERSED_HIGH_HINT = "📈 Go HIGHER!"
+REVERSED_LOW_HINT = "📉 Go LOWER!"
+
+
 def snapshot(guess=None, *, hint=None):
     state = new_round(randint=lambda low, high: 50)
     events = []
     if guess is not None:
         before = capture_game_state(state)
-        outcome, message = submit_guess(state, str(guess))
+        outcome, _ = submit_guess(state, str(guess))
         events = record_guess(
-            [], before, state, outcome=outcome, displayed_hint=hint or message,
+            [], before, state, outcome=outcome, displayed_hint=hint,
             displayed_attempts_left=7, displayed_score=0,
         )
     return capture_snapshot(state, events, {"revision": "a" * 40, "digest": "b" * 64})
@@ -46,7 +50,7 @@ def submit(reports, submission_id="first", packet=None, description="Hint revers
     _, service, code = reports
     return service.submit_report(
         code, submission_id=submission_id, description=description,
-        snapshot=snapshot(90) if packet is None else packet,
+        snapshot=snapshot(90, hint=REVERSED_HIGH_HINT) if packet is None else packet,
     )
 
 
@@ -339,8 +343,8 @@ def test_adapter_runs_after_dispatch_commit_and_outside_write_lock(reports):
 
 
 @pytest.mark.parametrize(("guess", "hint", "status", "reason", "dispatched"), [
-    (90, None, "simulated_complete", "simulation_only", 1),
-    (40, None, "simulated_complete", "simulation_only", 1),
+    (90, REVERSED_HIGH_HINT, "simulated_complete", "simulation_only", 1),
+    (40, REVERSED_LOW_HINT, "simulated_complete", "simulation_only", 1),
     (None, None, "unsupported", "no_matching_hint", 0),
     (90, "Go LOWER!", "unsupported", "no_matching_hint", 0),
     (90, "Unrecognized text says HIGHER", "unsupported", "no_matching_hint", 0),
@@ -405,4 +409,4 @@ def test_both_report_clis_show_current_progress(reports, tmp_path, monkeypatch, 
                       "investigation_reason": "simulation_only"}
     assert developer_inbox.main(["show", report["id"]]) == 0
     detail = json.loads(capsys.readouterr().out)
-    assert detail == {**result, "snapshot": snapshot(90)}
+    assert detail == {**result, "snapshot": snapshot(90, hint=REVERSED_HIGH_HINT)}
