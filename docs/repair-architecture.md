@@ -1,6 +1,6 @@
 # Repair Architecture and UML
 
-This document tracks reporting, the developer inbox, the worker, and candidate source workspaces.
+This document tracks reporting, the developer inbox, the worker, and candidate preparation and checks.
 The Mermaid blocks render as UML-style sequence and state diagrams in compatible
 Markdown viewers, including GitHub. Keep them updated when those boundaries change.
 
@@ -173,14 +173,44 @@ sequenceDiagram
 ```
 
 The [candidate workspace guide](candidate-workspaces.md) includes the manual
-checkpoint. Step 09 provides the separate boundary for executing candidates.
+checkpoint.
+
+## Implemented — Step 09 restricted candidate runner
+
+The runner accepts a prepared workspace and an approved check set. It runs a
+fixed pytest command in a local Linux container from the developer's pinned
+image. The container receives the workspace read-only and gets bounded scratch
+space, memory, CPU, process count, time, and output. The launcher reports the
+outcome to its caller and removes the container.
+
+```mermaid
+sequenceDiagram
+    participant Demo as Runner demo
+    participant Workspace as Prepared source workspace
+    participant Runner as Candidate runner
+    participant Engine as Local Docker Desktop
+    participant Check as Disposable Linux container
+    Demo->>Workspace: Open pinned baseline or hint candidate
+    Demo->>Runner: Prepared workspace and approved check set
+    Runner->>Engine: Check local engine and pinned runtime image
+    Runner->>Engine: Create container with read-only source and limits
+    Engine->>Check: Run the fixed pytest command
+    Check-->>Runner: Stream bounded output and process result
+    Runner->>Engine: Remove the run container
+    Runner-->>Demo: Return outcome and image identity
+```
+
+The [runner guide](candidate-runner.md) describes setup and the real-engine
+checks. Step 10 defines how to turn the recorded outcomes into a validation
+decision.
 
 ## Commit boundaries
 
 1. Developer CLI inbox, its tests, setup guide, and these diagrams.
 2. Existing step 07: durable jobs, worker, fake adapters, and player progress.
 3. Step 08: pinned source copies, path policy, review diffs, and the demo.
-4. Steps 09–11: restricted execution, validation evidence, and AI integration.
+4. Step 09: restricted execution and a local Docker checkpoint.
+5. Steps 10–11: validation evidence and AI integration.
 
 Each implementation step requires red-test evidence, focused and full checks,
 a runnable manual checkpoint, and explicit user confirmation before committing

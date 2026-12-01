@@ -34,8 +34,8 @@ Run this from the repository root in PowerShell.
    folder is gone. The game files in your checkout should have the same changes
    as before the demo.
 
-This demo prepares and displays files. Running a candidate's game or tests
-requires the restricted runner planned for step 09.
+This demo prepares and displays files. Use the [restricted runner demo](candidate-runner.md)
+to execute the hint checks.
 
 To inspect the files afterward, give the demo an existing parent folder.
 

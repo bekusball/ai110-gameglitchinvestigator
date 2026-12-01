@@ -85,3 +85,5 @@ For developer access, run `python -m scripts.developer_inbox init` once, save th
 Run `python -m scripts.repair_worker` in a separate terminal to process queued investigations. Select **Refresh reports** in **My reports** to check the results. See the [worker setup and manual checkpoint](docs/repair-worker.md) and [repair architecture with UML diagrams](docs/repair-architecture.md).
 
 Run `python -m scripts.demo_candidate_workspace` to inspect a sample reversed-hint fix against the pinned source. See the [workspace guide and manual checkpoint](docs/candidate-workspaces.md).
+
+The restricted candidate runner checks the sample fix in local Docker Desktop. Build the runtime image and run the [runner demo and isolation checks](docs/candidate-runner.md).

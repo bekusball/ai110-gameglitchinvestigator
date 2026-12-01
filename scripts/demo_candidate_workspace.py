@@ -33,6 +33,16 @@ def _keep_copy(source: Path, parent: Path) -> Path:
     return destination
 
 
+def hint_demo_replacements(baseline: Path) -> dict[str, str]:
+    original = (baseline / "logic_utils.py").read_bytes().decode("utf-8")
+    if original.count(_REVERSED_HINTS) != 1:
+        raise WorkspaceError("The pinned game does not contain the expected reversed hint mapping.")
+    return {
+        "logic_utils.py": original.replace(_REVERSED_HINTS, _CORRECT_HINTS).replace(_DEMO_BUG_COMMENT, "", 1),
+        REGRESSION_PATH: _REGRESSION,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep-in", type=Path, metavar="FOLDER",
@@ -42,13 +52,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     try:
         with open_candidate_workspace() as baseline:
-            original = (baseline.path / "logic_utils.py").read_bytes().decode("utf-8")
-        if original.count(_REVERSED_HINTS) != 1:
-            raise WorkspaceError("The pinned game does not contain the expected reversed hint mapping.")
-        replacements = {
-            "logic_utils.py": original.replace(_REVERSED_HINTS, _CORRECT_HINTS).replace(_DEMO_BUG_COMMENT, "", 1),
-            REGRESSION_PATH: _REGRESSION,
-        }
+            replacements = hint_demo_replacements(baseline.path)
         with open_candidate_workspace(replacements) as candidate:
             path = candidate.path
             kept_path = _keep_copy(path, args.keep_in) if args.keep_in is not None else None
