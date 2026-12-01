@@ -1,6 +1,7 @@
 """Bounded, explicitly selected diagnostics for player reports."""
 
 import hashlib
+from itertools import product
 import json
 from pathlib import Path
 import re
@@ -146,18 +147,45 @@ def _source(source):
     return {"revision": revision, "digest": digest}
 
 
-def read_source_identity(root=None):
-    """Identify only the three game source files; Git absence is explicit."""
-    root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
+def _read_game_files(root):
+    try:
+        return tuple((root / name).read_bytes() for name in GAME_SOURCE_FILES)
+    except OSError:
+        raise ValueError("Game source is unavailable for diagnostic capture") from None
+
+
+def _game_digest(files):
     digest = hashlib.sha256()
-    for name in GAME_SOURCE_FILES:
-        try:
-            content = (root / name).read_bytes()
-        except OSError:
-            raise ValueError("Game source is unavailable for diagnostic capture") from None
+    for name, content in zip(GAME_SOURCE_FILES, files, strict=True):
         digest.update(name.encode("ascii") + b"\0")
         digest.update(len(content).to_bytes(8, "big"))
         digest.update(content)
+    return digest.hexdigest()
+
+
+def matches_pinned_game(digest: str, pinned_root: Path) -> bool:
+    """Match the frozen raw digest, allowing Git's checkout line endings per file."""
+    files = _read_game_files(pinned_root)
+    if digest == _game_digest(files):
+        return True
+    variants = []
+    for content in files:
+        lf = content.replace(b"\r\n", b"\n")
+        variants.append((lf, lf.replace(b"\n", b"\r\n")))
+    return any(digest == _game_digest(candidate) for candidate in product(*variants))
+
+
+def repair_observations(snapshot: dict) -> dict:
+    """Project the frozen game diagnostics used by the live repair provider."""
+    game = snapshot["game"]
+    fields = ("difficulty", "secret", "attempts", "attempt_limit", "score", "status", "history")
+    return {"game": {name: game[name] for name in fields}, "recent_guesses": _events(snapshot["events"])[-6:]}
+
+
+def read_source_identity(root=None):
+    """Identify only the three game source files; Git absence is explicit."""
+    root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
+    digest = _game_digest(_read_game_files(root))
 
     revision = None
     try:
@@ -171,7 +199,7 @@ def read_source_identity(root=None):
         value = result.stdout.strip()
         if result.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", value):
             revision = value
-    return {"revision": revision, "digest": digest.hexdigest()}
+    return {"revision": revision, "digest": digest}
 
 
 def capture_snapshot(state, events, source=None):

@@ -23,6 +23,23 @@ def _proposal(files=FILES, *, disposition="supported"):
     return json.dumps({"disposition": disposition, "finding": "The directions are reversed.", "files": files})
 
 
+def test_general_proposal_can_change_ui_and_discard_unmodified_fields():
+    proposal = parse_proposal(_proposal({
+        "app.py": 'label = "SUBMIT GUESS 👍"',
+        "game_state.py": None,
+        "logic_utils.py": None,
+        REGRESSION_PATH: "def test_label(): pass",
+    }), general=True)
+    assert set(proposal.files or {}) == {"app.py", REGRESSION_PATH}
+    assert "SUBMIT GUESS 👍" in proposal.files["app.py"]
+
+
+@pytest.mark.parametrize("path", ["repair/reporting.py", "tests/conftest.py", "../app.py"])
+def test_general_proposal_rejects_unapproved_paths(path):
+    with pytest.raises(ProposalError, match="unapproved"):
+        parse_proposal(_proposal(FILES | {path: "forbidden"}), general=True)
+
+
 def _response(text=None, **overrides):
     return {
         "id": "resp_test",
