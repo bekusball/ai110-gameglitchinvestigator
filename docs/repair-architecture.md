@@ -201,8 +201,33 @@ sequenceDiagram
 ```
 
 The [runner guide](candidate-runner.md) describes setup and the real-engine
-checks. Step 10 defines how to turn the recorded outcomes into a validation
-decision.
+checks.
+
+## Implemented — Step 10 validation evidence
+
+The validator pins the game and trusted tests to the fixture commit. It
+checks both copies under one runner image, compares their results, and saves
+the verdict in a host-owned JSON record. The candidate digest identifies the
+exact validated copy.
+
+```mermaid
+sequenceDiagram
+    participant Demo as Validation demo
+    participant Validator as Host validator
+    participant Runner as Restricted Docker runner
+    participant Evidence as Local evidence record
+    Demo->>Validator: Hint replacements and new regression
+    Validator->>Validator: Prepare both copies and hash files and tests
+    loop Ordinary suite, trusted hints, and new regression
+        Validator->>Runner: Run the same check on baseline and candidate
+        Runner-->>Validator: Docker exit status and structured pytest outcomes
+    end
+    Validator->>Validator: Compare test IDs and expected outcomes
+    Validator->>Evidence: Save verdict, digests, runtime, and bounded logs
+    Validator-->>Demo: Verdict and evidence path
+```
+
+See the [validation guide](candidate-validation.md) for the manual checkpoint.
 
 ## Commit boundaries
 
@@ -210,7 +235,8 @@ decision.
 2. Existing step 07: durable jobs, worker, fake adapters, and player progress.
 3. Step 08: pinned source copies, path policy, review diffs, and the demo.
 4. Step 09: restricted execution and a local Docker checkpoint.
-5. Steps 10–11: validation evidence and AI integration.
+5. Step 10: regression validation and local evidence.
+6. Step 11: AI integration.
 
 Each implementation step requires red-test evidence, focused and full checks,
 a runnable manual checkpoint, and explicit user confirmation before committing

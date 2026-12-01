@@ -25,9 +25,25 @@ _RUN_SECONDS = 60
 _OUTPUT_BYTES = 64 * 1024
 _COMMAND_SECONDS = 15
 _LABEL = "io.ggi.candidate-runner=step09"
+_EVIDENCE_PREFIX = b"GGI_PYTEST_EVIDENCE_V1 "
+TRUSTED_HINT_PATH = "verification/known_bugs/test_reported_bugs.py"
+ORDINARY_TEST_PATHS = (
+    "tests/test_app.py",
+    "tests/test_developer_inbox.py",
+    "tests/test_diagnostics.py",
+    "tests/test_diagnostics_app.py",
+    "tests/test_game_logic.py",
+    "tests/test_game_state.py",
+    "tests/test_repair_jobs.py",
+    "tests/test_report_history_cli.py",
+    "tests/test_reporting.py",
+    "tests/test_reporting_app.py",
+    "tests/test_storage.py",
+)
 
 
 class CheckSet(Enum):
+    ORDINARY = "ordinary"
     TRUSTED_HINT = "trusted_hint"
     REGRESSION = "regression"
 
@@ -40,6 +56,18 @@ CheckStatus = Literal["exited", "timed_out", "output_limit", "memory_limit", "in
 
 
 @dataclass(frozen=True)
+class CaseReport:
+    nodeid: str
+    outcome: str
+
+
+@dataclass(frozen=True)
+class PytestReport:
+    collection_errors: int
+    cases: tuple[CaseReport, ...]
+
+
+@dataclass(frozen=True)
 class CheckResult:
     image_id: str
     status: CheckStatus
@@ -48,6 +76,7 @@ class CheckResult:
     exit_code: int | None = None
     reason: str | None = None
     cleanup_container: str | None = None
+    report: PytestReport | None = None
 
 
 @dataclass(frozen=True)
@@ -57,12 +86,14 @@ class _Attached:
 
 
 _CHECK_TARGETS = {
-    CheckSet.TRUSTED_HINT: ("verification/known_bugs/test_reported_bugs.py", "-k", "bug_001"),
+    CheckSet.ORDINARY: ORDINARY_TEST_PATHS,
+    CheckSet.TRUSTED_HINT: (TRUSTED_HINT_PATH, "-k", "bug_001"),
     CheckSet.REGRESSION: (REGRESSION_PATH,),
 }
 
 
-def _container_args(name: str, workspace: Path, checks: CheckSet, image_id: str) -> list[str]:
+def _container_args(name: str, workspace: Path, checks: CheckSet, image_id: str, *,
+                    collect_report: bool = False) -> list[str]:
     # Docker parses the --mount value as CSV, even with shell=False.
     mount = StringIO(newline="")
     csv.writer(mount, lineterminator="").writerow(
@@ -85,8 +116,41 @@ def _container_args(name: str, workspace: Path, checks: CheckSet, image_id: str)
         "--env", "STREAMLIT_BROWSER_GATHER_USAGE_STATS=false",
         "--entrypoint", "/usr/local/bin/python", image_id,
         "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--basetemp=/tmp/pytest",
+        *(("-p", "ggi_pytest_evidence") if collect_report else ()),
         *_CHECK_TARGETS[checks],
     ]
+
+
+def _extract_report(data: bytes) -> tuple[PytestReport, bytes]:
+    report_lines, other_lines = [], []
+    for line in data.splitlines(keepends=True):
+        (report_lines if line.startswith(_EVIDENCE_PREFIX) else other_lines).append(line)
+    if len(report_lines) != 1:
+        raise RunnerError("Expected exactly one structured pytest evidence record.")
+    try:
+        raw = json.loads(report_lines[0][len(_EVIDENCE_PREFIX):])
+        if not isinstance(raw, dict) or set(raw) != {"version", "collection_errors", "cases"}:
+            raise ValueError
+        errors, cases = raw["collection_errors"], raw["cases"]
+        if type(raw["version"]) is not int or raw["version"] != 1 or type(errors) is not int or errors < 0:
+            raise ValueError
+        if not isinstance(cases, list):
+            raise ValueError
+        seen = set()
+        parsed = []
+        for case in cases:
+            if not isinstance(case, list) or len(case) != 2:
+                raise ValueError
+            nodeid, outcome = case
+            if not isinstance(nodeid, str) or not nodeid or nodeid in seen:
+                raise ValueError
+            if not isinstance(outcome, str) or outcome not in {"passed", "assertion_failure", "skipped", "xfail", "error"}:
+                raise ValueError
+            seen.add(nodeid)
+            parsed.append(CaseReport(nodeid, outcome))
+    except (ValueError, RecursionError):
+        raise RunnerError("Malformed structured pytest evidence.") from None
+    return PytestReport(errors, tuple(parsed)), b"".join(other_lines)
 
 
 def _safe_output(data: bytes) -> str:
@@ -179,13 +243,14 @@ def _capture(command: list[str], env: dict[str, str]) -> _Attached:
             reader.join()
 
 
-def _run_container(docker: _Docker, workspace: Path, checks: CheckSet, image_id: str) -> CheckResult:
+def _run_container(docker: _Docker, workspace: Path, checks: CheckSet, image_id: str, *,
+                   collect_report: bool = False) -> CheckResult:
     name = "ggi-candidate-" + uuid4().hex
     cleanup_error = None
     output = ""
     try:
         try:
-            docker.call(*_container_args(name, workspace, checks, image_id))
+            docker.call(*_container_args(name, workspace, checks, image_id, collect_report=collect_report))
             attached = docker.attach(name)
             output = _safe_output(attached.output)
             if attached.stopped_for == "timed_out":
@@ -204,7 +269,11 @@ def _run_container(docker: _Docker, workspace: Path, checks: CheckSet, image_id:
                 elif state.get("Status") != "exited" or state.get("Error") or type(state.get("ExitCode")) is not int:
                     raise RunnerError("Docker did not report a completed test process.")
                 else:
-                    result = CheckResult(image_id, "exited", output=output, exit_code=state["ExitCode"])
+                    report = None
+                    if collect_report:
+                        report, logs = _extract_report(attached.output)
+                        output = _safe_output(logs)
+                    result = CheckResult(image_id, "exited", output=output, exit_code=state["ExitCode"], report=report)
         except (RunnerError, ValueError) as error:
             result = CheckResult(image_id, "infrastructure_error", output=output, reason=str(error))
         finally:
@@ -226,10 +295,11 @@ def _run_container(docker: _Docker, workspace: Path, checks: CheckSet, image_id:
     return result
 
 
-def run_candidate(workspace: CandidateWorkspace, checks: CheckSet) -> CheckResult:
+def run_candidate(workspace: CandidateWorkspace, checks: CheckSet, *, collect_report: bool = False,
+                  image_id: str | None = None) -> CheckResult:
     """Run the selected check set against an approved disposable workspace."""
     started = monotonic()
-    image_id = os.environ.get("GGI_RUNNER_IMAGE_ID", "").strip()
+    image_id = os.environ.get("GGI_RUNNER_IMAGE_ID", "").strip() if image_id is None else image_id
     if _IMAGE_ID.fullmatch(image_id) is None:
         return CheckResult("", "infrastructure_error", reason="Set GGI_RUNNER_IMAGE_ID to a full local Docker image ID.")
     if not isinstance(checks, CheckSet):
@@ -246,7 +316,7 @@ def run_candidate(workspace: CandidateWorkspace, checks: CheckSet) -> CheckResul
             identity = docker.call("image", "inspect", "--format", "{{.Id}} {{.Os}}", image_id)
             if identity.split() != [image_id.encode("ascii"), b"linux"]:
                 raise RunnerError("The configured runtime image must be the pinned local Linux image.")
-            result = _run_container(docker, path, checks, image_id)
+            result = _run_container(docker, path, checks, image_id, collect_report=collect_report)
     except (OSError, RunnerError) as error:
         result = CheckResult(image_id, "infrastructure_error", reason=str(error))
     return replace(result, elapsed_seconds=monotonic() - started)

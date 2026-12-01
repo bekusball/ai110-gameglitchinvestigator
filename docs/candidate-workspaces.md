@@ -1,8 +1,8 @@
 # Candidate Source Workspaces
 
 Each repair attempt can start from its own temporary copy of the game and its
-trusted tests. Step 08 pins that copy to Git commit
-`d91796f5df4b6f0f3c052b7d57d471435571bc61`. Local edits, a newer checkout, and
+trusted tests. Step 10 updates that pin to the fixture commit
+`2f9ce884b6a3dad5c4a83cab3345118fae31022d`. Local edits, a newer checkout, and
 the revision from a player report do not change the pin. When a developer
 chooses a new baseline, future copies will use that commit's files.
 

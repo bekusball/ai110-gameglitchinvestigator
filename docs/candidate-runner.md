@@ -3,7 +3,8 @@
 The runner executes predefined pytest checks in disposable Linux containers on
 Windows Docker Desktop. It reads the temporary source copy from step 08 and
 returns the image ID, elapsed time, bounded output, and the process result.
-The queue still uses its simulated adapter. The validation gate comes in step 10.
+The queue still uses its simulated adapter. Step 10 adds a separate
+[validation demo](candidate-validation.md) with the full game and reporting suite.
 
 ## Build and pin the runtime
 
@@ -58,7 +59,6 @@ removes the named container when the check finishes or is interrupted. If
 Docker is unreachable during cleanup, the error supplies that container name.
 Once the engine is back, inspect it and remove that specific container.
 
-The pinned baseline's full ordinary suite includes five tests that expect the
-demo's old reversed hints. The hint smoke check uses the trusted BUG-001 cases
-and the candidate's regression test. Step 10 will fix the dependent fixtures
-and repin the baseline before enforcing the full candidate suite.
+The step 09 smoke demo uses the trusted BUG-001 cases and the candidate's new
+regression. The step 10 validation demo also requires the 190 pinned game and
+reporting tests and uses the updated image with the pytest evidence reporter.

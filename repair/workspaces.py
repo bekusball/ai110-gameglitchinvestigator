@@ -11,7 +11,7 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory, gettempdir
 
-BASELINE_REVISION = "d91796f5df4b6f0f3c052b7d57d471435571bc61"
+BASELINE_REVISION = "2f9ce884b6a3dad5c4a83cab3345118fae31022d"
 REGRESSION_PATH = "candidate_tests/test_regression.py"
 _REPOSITORY = Path(__file__).resolve().parents[1]
 _GAME_FILES = ("app.py", "game_state.py", "logic_utils.py")
