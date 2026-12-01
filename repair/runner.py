@@ -167,7 +167,8 @@ class _Docker:
         self.command = ["docker", "--config", config, "--host", _ENDPOINT]
         # An empty client config also prevents Docker from injecting proxy settings
         # from the developer's normal config.json into the container.
-        self.env = {key: value for key, value in os.environ.items() if not key.upper().startswith("DOCKER_")}
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.upper().startswith("DOCKER_") and key.upper() != "OPENAI_API_KEY"}
 
     def call(self, *args: str) -> bytes:
         try:

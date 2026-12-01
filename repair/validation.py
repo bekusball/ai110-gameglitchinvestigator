@@ -159,12 +159,12 @@ def _save(evidence: ValidationEvidence, directory: Path) -> Path:
 
 
 def validate_candidate(
-    replacements: Mapping[str, str], *, evidence_dir: Path = DEFAULT_EVIDENCE_DIR,
+    replacements: Mapping[str, str], *, evidence_dir: Path = DEFAULT_EVIDENCE_DIR, image_id: str | None = None,
 ) -> tuple[ValidationEvidence, Path]:
     """Run the BUG-001 gate and record the verdict outside the workspaces."""
     created_at = datetime.now(timezone.utc).isoformat()
     run_id = uuid4().hex
-    image_id = os.environ.get("GGI_RUNNER_IMAGE_ID", "").strip()
+    image_id = os.environ.get("GGI_RUNNER_IMAGE_ID", "").strip() if image_id is None else image_id
     checks = {}
     test_digests = {}
     baseline_digest = candidate_digest = reason = None

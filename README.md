@@ -89,3 +89,5 @@ Run `python -m scripts.demo_candidate_workspace` to inspect a sample reversed-hi
 The restricted candidate runner checks the sample fix in local Docker Desktop. Build the runtime image and run the [runner demo and isolation checks](docs/candidate-runner.md).
 
 The [validation demo](docs/candidate-validation.md) compares the pinned baseline and the sample fix, then saves the verdict and test evidence as local JSON.
+
+The [opt-in AI investigation demo](docs/ai-investigation.md) asks OpenAI for a repair based on a synthetic hint report and checks the proposal with that same validator.

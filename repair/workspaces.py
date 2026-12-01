@@ -43,7 +43,8 @@ class CandidateWorkspace:
 def _git(repository: Path, *args: str, error: str) -> bytes:
     # Environment overrides can redirect read-only Git commands to a different
     # object store. Always use the developer-selected checkout explicitly.
-    env = {name: value for name, value in os.environ.items() if name.upper() not in _GIT_LOCATION_OVERRIDES}
+    env = {name: value for name, value in os.environ.items()
+           if name.upper() not in _GIT_LOCATION_OVERRIDES and name.upper() != "OPENAI_API_KEY"}
     env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
     try:
         return subprocess.run(

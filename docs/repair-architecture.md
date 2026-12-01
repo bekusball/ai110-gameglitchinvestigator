@@ -229,6 +229,31 @@ sequenceDiagram
 
 See the [validation guide](candidate-validation.md) for the manual checkpoint.
 
+## Step 11 — Opt-in AI proposal
+
+The standalone demo sends a synthetic report and the pinned hint source to
+OpenAI after the Docker preflight. The model proposes two files. The host checks
+their paths and passes them to the existing validator. The demo links the
+investigation record to the separate validation record.
+
+```mermaid
+sequenceDiagram
+    participant Demo as Developer demo
+    participant Runner as Docker preflight
+    participant Model as OpenAI Responses
+    participant Gate as Existing validation gate
+    participant Record as Local evidence
+    Demo->>Runner: Reproduce both pinned hint failures
+    Runner-->>Demo: Confirm ready runner and structured results
+    Demo->>Model: One request with synthetic evidence and pinned source
+    Model-->>Demo: Structured finding and proposal
+    Demo->>Gate: Submit the two approved replacements
+    Gate-->>Demo: Verdict and validation evidence path
+    Demo->>Record: Save model metadata, proposal, and verdict
+```
+
+See the [AI investigation guide](ai-investigation.md) for the live checkpoint.
+
 ## Commit boundaries
 
 1. Developer CLI inbox, its tests, setup guide, and these diagrams.
@@ -236,7 +261,7 @@ See the [validation guide](candidate-validation.md) for the manual checkpoint.
 3. Step 08: pinned source copies, path policy, review diffs, and the demo.
 4. Step 09: restricted execution and a local Docker checkpoint.
 5. Step 10: regression validation and local evidence.
-6. Step 11: AI integration.
+6. Step 11: opt-in model proposal and validation evidence.
 
 Each implementation step requires red-test evidence, focused and full checks,
 a runnable manual checkpoint, and explicit user confirmation before committing
