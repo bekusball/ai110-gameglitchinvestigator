@@ -61,12 +61,12 @@ class ReportService:
         raise InvalidRecoveryCodeError("Recovery code is invalid")
 
     def submit_report(self, recovery_code: str | None, *, submission_id, description,
-                      snapshot, expected_behavior="") -> dict[str, str | None]:
+                      snapshot, expected_behavior="", ai_notice_version=0) -> dict[str, str | None]:
         owner_id = self._owner_id(recovery_code)
         _reject_pasted_codes(snapshot, submission_id, description, expected_behavior)
         report = self._store.submit_report(
             owner_id=owner_id, submission_id=submission_id, description=description,
-            snapshot=snapshot, expected_behavior=expected_behavior,
+            snapshot=snapshot, expected_behavior=expected_behavior, ai_notice_version=ai_notice_version,
         )
         return _summary(report)
 

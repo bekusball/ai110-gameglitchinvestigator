@@ -7,7 +7,7 @@ import streamlit as st
 from repair.diagnostics import capture_snapshot
 from repair.queue_log import configure_queue_logging
 from repair.reporting import InvalidRecoveryCodeError, ReportService
-from repair.storage import ReportStore, StorageError, SubmissionConflictError
+from repair.storage import AI_NOTICE_VERSION, ReportStore, StorageError, SubmissionConflictError
 
 
 _INVESTIGATION_LABELS = {
@@ -43,7 +43,8 @@ def _create_identity() -> None:
 
 def _report_form(draft, code: str) -> None:
     st.caption(
-        "This report includes game state and recent gameplay from when you opened the form. "
+        "Submitting allows the live repair worker to send your description, expected behavior, "
+        "and selected gameplay diagnostics to OpenAI for repair. "
         "Please leave out personal information and recovery codes."
     )
     submission_id = draft["submission_id"]
@@ -63,7 +64,7 @@ def _report_form(draft, code: str) -> None:
     try:
         report = ReportService(ReportStore()).submit_report(
             code, submission_id=submission_id, description=description,
-            expected_behavior=expected, snapshot=draft["snapshot"],
+            expected_behavior=expected, snapshot=draft["snapshot"], ai_notice_version=AI_NOTICE_VERSION,
         )
     except SubmissionConflictError:
         st.error("This draft was already saved with different text. Retry with the original text or start a new report.")

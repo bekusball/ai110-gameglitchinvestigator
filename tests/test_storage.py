@@ -8,7 +8,7 @@ from uuid import UUID
 import pytest
 
 from repair.storage import (
-    ReportStore, SchemaVersionError, StorageBusyError, StorageError,
+    DATABASE_VERSION, ReportStore, SchemaVersionError, StorageBusyError, StorageError,
     SubmissionConflictError, UnknownPlayerError,
 )
 
@@ -57,7 +57,7 @@ def test_player_and_report_survive_reopening_database(tmp_path):
     assert player["id"] == owner_id
     assert reopened.get_report(owner_id, report["id"]) == report
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == DATABASE_VERSION
 
 
 def test_identical_retry_returns_original_id_and_timestamp(tmp_path):
@@ -194,7 +194,7 @@ def test_database_enforces_submission_uniqueness(tmp_path):
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("""INSERT INTO reports
                 SELECT 'different-id', owner_id, submission_id, created_at,
-                       description, expected_behavior, snapshot_json, status
+                       description, expected_behavior, snapshot_json, status, ai_notice_version
                 FROM reports""")
 
 
@@ -240,7 +240,7 @@ def test_submission_never_reports_success_with_a_missing_saved_row(tmp_path):
     assert len(store.list_reports(owner_id)) == 1
 
 
-@pytest.mark.parametrize("version", [0, 4, 99])
+@pytest.mark.parametrize("version", [0, DATABASE_VERSION + 1, 99])
 def test_unrecognized_database_is_not_reset(tmp_path, version):
     path = tmp_path / "existing.sqlite3"
     with sqlite3.connect(path) as db:

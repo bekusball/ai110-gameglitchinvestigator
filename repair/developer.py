@@ -105,7 +105,7 @@ class DeveloperReportService:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (2, storage.DATABASE_VERSION):
+            if version not in (2, 3, 4, 5, 6, storage.DATABASE_VERSION):
                 raise storage.SchemaVersionError("Unsupported report database schema; no migration was performed.")
             yield db, version
         except (sqlite3.Error, OSError):

@@ -13,7 +13,8 @@ from repair.diagnostics import capture_snapshot
 from repair.queue_log import queue_event
 
 
-DATABASE_VERSION = 3
+DATABASE_VERSION = 7
+AI_NOTICE_VERSION = 1
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[1] / ".local" / "reports.sqlite3"
 
 REPORT_PROGRESS_JOIN = "LEFT JOIN repair_jobs AS j ON j.report_id = r.id"
@@ -46,6 +47,12 @@ class SubmissionConflictError(ValueError):
 
 class UnknownPlayerError(ValueError):
     pass
+
+
+def default_database_path() -> Path:
+    """Share the same optional database override across the local entry points."""
+    configured = os.environ.get("GGI_REPORT_DATABASE")
+    return Path(configured) if configured else DEFAULT_DB_PATH
 
 
 def _utc_now():
@@ -111,7 +118,7 @@ class ReportStore:
             raise ValueError("Storage timeout must be between zero and five seconds")
         self.timeout = timeout
         try:
-            self.path = Path(DEFAULT_DB_PATH if path is None else path).resolve()
+            self.path = Path(default_database_path() if path is None else path).resolve()
             self.path.parent.mkdir(parents=True, exist_ok=True)
         except OSError:
             raise StorageError("Report storage location is unavailable") from None
@@ -148,7 +155,7 @@ class ReportStore:
             ).fetchone() is None:
                 self._create_reports(db)
                 version = 1
-            if version not in (1, 2, DATABASE_VERSION):
+            if version not in (1, 2, 3, 4, 5, 6, DATABASE_VERSION):
                 raise SchemaVersionError("Unsupported report database schema; existing data was not changed")
             if version == 1:
                 self._add_recovery_codes(db)
@@ -157,13 +164,26 @@ class ReportStore:
             db.execute("""SELECT id, owner_id, submission_id, created_at,
                           description, expected_behavior, snapshot_json, status
                           FROM reports LIMIT 0""")
-            if version < DATABASE_VERSION:
+            if version < 3:
                 self._add_repair_queue(db)
+            if version < 4:
+                self._add_live_investigations(db)
+            if version < 5:
+                self._add_player_verification(db)
+            if version < 6:
+                self._add_developer_reviews(db)
+            if version < 7:
+                db.execute("ALTER TABLE reports ADD COLUMN ai_notice_version INTEGER NOT NULL DEFAULT 0")
+            if version < DATABASE_VERSION:
                 db.execute(f"PRAGMA user_version = {DATABASE_VERSION}")
             db.execute("""SELECT report_id, status, reason, max_attempts, available_at,
                                  lease_token, lease_until, attempt_number FROM repair_jobs LIMIT 0""")
             db.execute("""SELECT report_id, number, status, reason, pre_dispatch_retries,
-                                 reserved_at, dispatched_at, finished_at FROM repair_attempts LIMIT 0""")
+                                 reserved_at, dispatched_at, finished_at, investigation_id,
+                                 candidate_digest FROM repair_attempts LIMIT 0""")
+            db.execute("SELECT id, status, ready_at, password FROM candidate_previews LIMIT 0")
+            db.execute("SELECT report_id, preview_id, verdict FROM candidate_feedback LIMIT 0")
+            db.execute("SELECT report_id, candidate_digest, decision FROM candidate_reviews LIMIT 0")
 
     @staticmethod
     def _create_reports(db):
@@ -193,12 +213,18 @@ class ReportStore:
         db.execute("CREATE UNIQUE INDEX players_by_recovery_hash ON players(recovery_code_hash)")
 
     @staticmethod
-    def _add_repair_queue(db):
-        db.execute("""CREATE TABLE repair_jobs (
+    def _add_repair_queue(db, *, live=False):
+        statuses = ", 'validated'" if live else ""
+        evidence = """
+            investigation_id TEXT UNIQUE,
+            candidate_digest TEXT CHECK(candidate_digest IS NULL OR
+                (investigation_id IS NOT NULL AND status = 'succeeded' AND length(candidate_digest) = 64)),
+        """ if live else ""
+        db.execute(f"""CREATE TABLE repair_jobs (
             report_id TEXT PRIMARY KEY NOT NULL REFERENCES reports(id),
             status TEXT NOT NULL CHECK(status IN (
                 'queued', 'claimed', 'dispatched', 'simulated_complete',
-                'unsupported', 'failed', 'attempts_exhausted'
+                'unsupported', 'failed', 'attempts_exhausted'{statuses}
             )),
             reason TEXT,
             max_attempts INTEGER NOT NULL CHECK(max_attempts BETWEEN 1 AND 10),
@@ -213,7 +239,7 @@ class ReportStore:
         )""")
         db.execute("CREATE INDEX repair_jobs_ready ON repair_jobs(status, available_at, report_id)")
         db.execute("CREATE INDEX repair_jobs_leases ON repair_jobs(status, lease_until)")
-        db.execute("""CREATE TABLE repair_attempts (
+        db.execute(f"""CREATE TABLE repair_attempts (
             report_id TEXT NOT NULL REFERENCES repair_jobs(report_id),
             number INTEGER NOT NULL CHECK(number > 0),
             status TEXT NOT NULL CHECK(status IN ('reserved', 'dispatched', 'succeeded', 'unsupported', 'failed')),
@@ -222,7 +248,58 @@ class ReportStore:
             reserved_at REAL NOT NULL,
             dispatched_at REAL,
             finished_at REAL,
+            {evidence}
             PRIMARY KEY (report_id, number)
+        )""")
+
+    @classmethod
+    def _add_live_investigations(cls, db):
+        db.execute("ALTER TABLE repair_jobs RENAME TO old_repair_jobs")
+        db.execute("ALTER TABLE repair_attempts RENAME TO old_repair_attempts")
+        db.execute("DROP INDEX repair_jobs_ready")
+        db.execute("DROP INDEX repair_jobs_leases")
+        cls._add_repair_queue(db, live=True)
+        db.execute("INSERT INTO repair_jobs SELECT * FROM old_repair_jobs")
+        db.execute("""INSERT INTO repair_attempts
+            (report_id, number, status, reason, pre_dispatch_retries, reserved_at, dispatched_at, finished_at)
+            SELECT report_id, number, status, reason, pre_dispatch_retries, reserved_at, dispatched_at,
+                   finished_at FROM old_repair_attempts""")
+        db.execute("DROP TABLE old_repair_attempts")
+        db.execute("DROP TABLE old_repair_jobs")
+
+    @staticmethod
+    def _add_player_verification(db):
+        db.execute("""CREATE TABLE candidate_previews (
+            id TEXT PRIMARY KEY NOT NULL,
+            report_id TEXT NOT NULL,
+            attempt_number INTEGER NOT NULL,
+            candidate_digest TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('queued', 'starting', 'ready', 'stopping',
+                                                   'closed', 'expired', 'failed')),
+            created_at REAL NOT NULL,
+            ready_at REAL,
+            expires_at REAL,
+            password TEXT CHECK(password IS NULL OR status = 'ready'),
+            FOREIGN KEY (report_id, attempt_number) REFERENCES repair_attempts(report_id, number)
+        )""")
+        db.execute("""CREATE UNIQUE INDEX one_active_preview ON candidate_previews((1))
+            WHERE status IN ('queued', 'starting', 'ready', 'stopping')""")
+        db.execute("""CREATE INDEX previews_by_report ON candidate_previews(report_id, created_at DESC)""")
+        db.execute("""CREATE TABLE candidate_feedback (
+            report_id TEXT PRIMARY KEY NOT NULL REFERENCES reports(id),
+            preview_id TEXT NOT NULL UNIQUE REFERENCES candidate_previews(id),
+            candidate_digest TEXT NOT NULL,
+            verdict TEXT NOT NULL CHECK(verdict IN ('resolved', 'still_broken')),
+            created_at REAL NOT NULL
+        )""")
+
+    @staticmethod
+    def _add_developer_reviews(db):
+        db.execute("""CREATE TABLE candidate_reviews (
+            report_id TEXT PRIMARY KEY NOT NULL REFERENCES candidate_feedback(report_id),
+            candidate_digest TEXT NOT NULL,
+            decision TEXT NOT NULL CHECK(decision IN ('approved', 'rejected')),
+            created_at TEXT NOT NULL
         )""")
 
     def create_player(self, *, recovery_code_hash: bytes | None = None) -> dict[str, str]:
@@ -250,11 +327,13 @@ class ReportStore:
         return dict(row) if row is not None else None
 
     def submit_report(self, *, owner_id, submission_id, description, snapshot,
-                      expected_behavior="") -> dict[str, Any]:
+                      expected_behavior="", ai_notice_version=0) -> dict[str, Any]:
         owner_id = _text(owner_id, "owner_id", 128)
         submission_id = _text(submission_id, "submission_id", 128)
         description = _text(description, "description", 2000)
         expected_behavior = _text(expected_behavior, "expected_behavior", 1000, required=False)
+        if type(ai_notice_version) is not int or ai_notice_version not in (0, AI_NOTICE_VERSION):
+            raise ValueError("Unknown AI submission notice version")
         encoded = _snapshot_json(snapshot)
         with self._connection() as db:
             # Serialize the lookup and insert across independent connections.
@@ -267,17 +346,18 @@ class ReportStore:
                 (owner_id, submission_id),
             ).fetchone()
             if existing is not None:
-                if (existing["description"], existing["expected_behavior"], existing["snapshot_json"]) != (
-                    description, expected_behavior, encoded,
+                if (existing["description"], existing["expected_behavior"], existing["snapshot_json"],
+                        existing["ai_notice_version"]) != (
+                    description, expected_behavior, encoded, ai_notice_version,
                 ):
                     raise SubmissionConflictError("This submission ID was already used with different content")
                 return _report(existing)
             report_id, created_at = str(uuid4()), _utc_now()
             db.execute("""INSERT INTO reports
                 (id, owner_id, submission_id, created_at, description,
-                 expected_behavior, snapshot_json, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'received')""",
-                (report_id, owner_id, submission_id, created_at, description, expected_behavior, encoded),
+                 expected_behavior, snapshot_json, status, ai_notice_version)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'received', ?)""",
+                (report_id, owner_id, submission_id, created_at, description, expected_behavior, encoded, ai_notice_version),
             )
             report = _report(db.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone())
             max_attempts = _repair_attempt_limit()

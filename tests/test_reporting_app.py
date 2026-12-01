@@ -89,6 +89,7 @@ def test_opening_form_freezes_game_and_events_even_if_play_continues(database):
     assert packet["events"] == captured_events
     assert report["description"] == "Hint was reversed."
     assert report["expected_behavior"] == "Tell me to guess lower."
+    assert report["ai_notice_version"] == storage.AI_NOTICE_VERSION
     assert any("Received" in item.value and report["id"] in item.value for item in app.success)
     assert any(item.label.startswith("Queued") for item in app.expander)
     find(app.button, "Refresh reports")

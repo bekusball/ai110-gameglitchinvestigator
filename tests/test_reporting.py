@@ -8,7 +8,7 @@ import pytest
 from game_state import new_round
 from repair.diagnostics import capture_snapshot
 from repair.reporting import InvalidRecoveryCodeError, ReportService
-from repair.storage import ReportStore, StorageError, SubmissionConflictError
+from repair.storage import DATABASE_VERSION, ReportStore, StorageError, SubmissionConflictError
 
 
 @pytest.fixture
@@ -172,7 +172,7 @@ def test_storage_upgrades_v1_in_place_and_preserves_legacy_reports(tmp_path):
 
     store = ReportStore(path)
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (3,)
+        assert db.execute("PRAGMA user_version").fetchone() == (DATABASE_VERSION,)
         assert db.execute("SELECT COUNT(*) FROM repair_jobs").fetchone() == (0,)
         assert db.execute("SELECT recovery_code_hash FROM players").fetchone() == (None,)
     code = ReportService(store).create_identity()

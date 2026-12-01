@@ -176,7 +176,7 @@ def test_missing_database_is_not_created(inbox, capsys):
     assert not inbox[0].exists()
 
 
-@pytest.mark.parametrize("version", [0, 1, 4, 99])
+@pytest.mark.parametrize("version", [0, 1, storage.DATABASE_VERSION + 1, 99])
 def test_schema_version_is_rejected_without_migration(inbox, capsys, version):
     db_path, _, _ = inbox
     storage.ReportStore(db_path)

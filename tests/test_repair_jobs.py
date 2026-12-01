@@ -123,7 +123,7 @@ def test_report_save_rolls_back_if_job_insert_fails(reports, caplog):
     assert "queue.enqueued" not in caplog.text
 
 
-def test_v2_inbox_reads_without_migrating_then_v3_preserves_legacy_report(tmp_path):
+def test_v2_inbox_reads_without_migrating_then_upgrade_preserves_legacy_report(tmp_path):
     path = tmp_path / "reports.sqlite3"
     code, packet = v2_reports(path)
     credential = tmp_path / "developer-key.json"
@@ -136,7 +136,7 @@ def test_v2_inbox_reads_without_migrating_then_v3_preserves_legacy_report(tmp_pa
 
     store = storage.ReportStore(path)
     service = ReportService(store)
-    assert rows(path, "PRAGMA user_version") == [(3,)]
+    assert rows(path, "PRAGMA user_version") == [(storage.DATABASE_VERSION,)]
     assert inbox.get_report(key, "existing") == old
     assert old["snapshot"] == packet
     retry = submit((store, service, code), packet=packet)
