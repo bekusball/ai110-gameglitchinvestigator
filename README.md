@@ -2,7 +2,7 @@
 
 An AI-assisted game repair system that lets players report gameplay bugs, try candidate fixes, and submit verified repairs for developer review without writing or modifying code.
 
-**Status — local reporting, a developer inbox, and simulated investigations.** Players can submit a report in Streamlit and restore their history with a private recovery code. The local worker can detect reversed hints in new reports, and developers can inspect frozen diagnostics with a separate private key. AI repair, playable previews, and developer review are planned.
+**Status — local reporting, a developer inbox, and a playable repair demo.** Players can save bug reports and recover their history with a private code. Developers can inspect frozen diagnostics and run a standalone AI investigation for reversed hints. A validated demo fix can be played through a password-protected localhost preview.
 
 ## The Idea
 
@@ -91,3 +91,5 @@ The restricted candidate runner checks the sample fix in local Docker Desktop. B
 The [validation demo](docs/candidate-validation.md) compares the pinned baseline and the sample fix, then saves the verdict and test evidence as local JSON.
 
 The [opt-in AI investigation demo](docs/ai-investigation.md) asks OpenAI for a repair based on a synthetic hint report and checks the proposal with that same validator.
+
+The [private preview demo](docs/candidate-preview.md) lets you play a saved, validated AI fix on the same computer and closes the preview when you stop the command.

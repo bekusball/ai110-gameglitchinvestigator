@@ -92,19 +92,23 @@ _CHECK_TARGETS = {
 }
 
 
-def _container_args(name: str, workspace: Path, checks: CheckSet, image_id: str, *,
-                    collect_report: bool = False) -> list[str]:
+def _readonly_bind(source: Path, destination: str) -> str:
     # Docker parses the --mount value as CSV, even with shell=False.
     mount = StringIO(newline="")
     csv.writer(mount, lineterminator="").writerow(
-        ("type=bind", f"src={workspace}", "dst=/candidate", "readonly"),
+        ("type=bind", f"src={source}", f"dst={destination}", "readonly"),
     )
+    return mount.getvalue()
+
+
+def _container_args(name: str, workspace: Path, checks: CheckSet, image_id: str, *,
+                    collect_report: bool = False) -> list[str]:
     return [
         "container", "create",
         "--name", name, "--label", _LABEL,
         "--pull", "never", "--restart", "no",
         "--network", "none", "--read-only",
-        "--mount", mount.getvalue(),
+        "--mount", _readonly_bind(workspace, "/candidate"),
         "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777",
         "--ipc", "none", "--user", "65532:65532",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true",
@@ -170,10 +174,11 @@ class _Docker:
         self.env = {key: value for key, value in os.environ.items()
                     if not key.upper().startswith("DOCKER_") and key.upper() != "OPENAI_API_KEY"}
 
-    def call(self, *args: str) -> bytes:
+    def call(self, *args: str, input_data: bytes | None = None) -> bytes:
         try:
             completed = subprocess.run(
-                [*self.command, *args], env=self.env, stdin=subprocess.DEVNULL,
+                [*self.command, *args], env=self.env, input=input_data,
+                stdin=subprocess.DEVNULL if input_data is None else None,
                 capture_output=True, check=True, timeout=_COMMAND_SECONDS,
             )
         except subprocess.CalledProcessError as error:

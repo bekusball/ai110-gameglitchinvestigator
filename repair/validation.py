@@ -101,7 +101,8 @@ def _digest_files(root: Path, paths: Iterable[str]) -> str:
     return digest.hexdigest()
 
 
-def _workspace_digest(root: Path) -> str:
+def workspace_digest(root: Path) -> str:
+    """Fingerprint all regular files and their relative paths in an exported workspace."""
     def raise_walk_error(error: OSError) -> None:
         raise error
 
@@ -120,7 +121,7 @@ def matches_validated_candidate(evidence: ValidationEvidence, workspace: Candida
             or evidence.revision != workspace.revision or evidence.image_id != image_id):
         return False
     try:
-        return evidence.candidate_digest == _workspace_digest(workspace.path)
+        return evidence.candidate_digest == workspace_digest(workspace.path)
     except (OSError, ValidationError):
         return False
 
@@ -181,8 +182,8 @@ def validate_candidate(
         ):
             if baseline.revision != BASELINE_REVISION or candidate.revision != BASELINE_REVISION:
                 raise ValidationError("Both workspaces must use the pinned baseline revision.")
-            baseline_digest = _workspace_digest(baseline.path)
-            candidate_digest = _workspace_digest(candidate.path)
+            baseline_digest = workspace_digest(baseline.path)
+            candidate_digest = workspace_digest(candidate.path)
             test_digests = {name: _digest_files(baseline.path, paths) for name, paths in _TEST_INPUTS.items()}
             if any(test_digests[name] != _digest_files(candidate.path, paths) for name, paths in _TEST_INPUTS.items()):
                 raise ValidationError("The baseline and candidate must use identical tests.")
@@ -190,7 +191,7 @@ def validate_candidate(
                 original = _run_check(baseline, check, "baseline", image_id, checks)
                 repaired = _run_check(candidate, check, "candidate", image_id, checks)
                 _verify_pair(check, original, repaired)
-            if baseline_digest != _workspace_digest(baseline.path) or candidate_digest != _workspace_digest(candidate.path):
+            if baseline_digest != workspace_digest(baseline.path) or candidate_digest != workspace_digest(candidate.path):
                 raise ValidationError("A workspace changed while tests were running.")
     except (OSError, WorkspaceError, ValidationError) as error:
         reason = str(error)

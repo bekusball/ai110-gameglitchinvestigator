@@ -254,6 +254,36 @@ sequenceDiagram
 
 See the [AI investigation guide](ai-investigation.md) for the live checkpoint.
 
+## Step 12 — Private local preview
+
+The foreground launcher checks the linked host records and rebuilds the
+validated candidate. Caddy listens on the host loopback address and passes
+authenticated requests to the game over an internal network. The game has
+no published port and receives only a read-only copy of its workspace.
+
+```mermaid
+sequenceDiagram
+    actor Player as Local player
+    participant Launch as Preview launcher
+    participant Evidence as Local investigation and validation
+    participant Engine as Docker Desktop
+    participant Gateway as Caddy gateway
+    participant Game as Isolated Streamlit candidate
+    Player->>Launch: Start with the validated investigation ID
+    Launch->>Evidence: Verify verdict, revision, image, and workspace digest
+    Launch->>Engine: Start the game and loopback gateway
+    Launch->>Gateway: Check password protection and game readiness
+    Launch-->>Player: Display the local URL and session password
+    Player->>Gateway: Authenticate and play over HTTP and WebSocket
+    Gateway->>Game: Forward requests without the password
+    Player->>Launch: Press Ctrl+C
+    Launch->>Engine: Remove session containers and networks
+    Launch->>Launch: Remove the temporary workspace
+```
+
+See the [local preview guide](candidate-preview.md) for setup and the manual
+checkpoint.
+
 ## Commit boundaries
 
 1. Developer CLI inbox, its tests, setup guide, and these diagrams.
@@ -262,6 +292,8 @@ See the [AI investigation guide](ai-investigation.md) for the live checkpoint.
 4. Step 09: restricted execution and a local Docker checkpoint.
 5. Step 10: regression validation and local evidence.
 6. Step 11: opt-in model proposal and validation evidence.
+7. Step 12: foreground, password-protected localhost preview, with the saved
+   validation record as the launch gate.
 
 Each implementation step requires red-test evidence, focused and full checks,
 a runnable manual checkpoint, and explicit user confirmation before committing
