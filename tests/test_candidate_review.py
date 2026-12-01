@@ -1,0 +1,49 @@
+from pathlib import Path
+
+import pytest
+
+from repair.developer import DeveloperReportService, InvalidDeveloperKeyError, ReviewError, initialize_developer_key
+from repair.jobs import RepairQueue
+from repair.reporting import ReportService
+from repair.storage import ReportStore
+from repair.verification import VerificationStore
+from test_candidate_preview import RUN_ID, records, verified_records
+from test_repair_jobs import snapshot
+
+
+def test_developer_can_review_and_decide_for_confirmed_legacy_candidate(verified_records: Path):
+    store = ReportStore(verified_records / "reports.sqlite3")
+    service = ReportService(store)
+    player = service.create_identity()
+    report_id = service.submit_report(
+        player, submission_id="legacy", description="Hint points the wrong way", snapshot=snapshot(),
+    )["id"]
+    from repair.previews import load_validated_artifact
+
+    artifact = load_validated_artifact(RUN_ID, local_root=verified_records)
+    queue = RepairQueue(store)
+    claim = queue.claim_next()
+    assert claim and queue.dispatch(claim)
+    assert queue.finish(claim, "validated", investigation_id=RUN_ID, candidate_digest=artifact.digest)
+
+    key_path = verified_records / "developer-key.json"
+    key = initialize_developer_key(key_path)
+    inbox = DeveloperReportService(store.path, credential_path=key_path, local_root=verified_records)
+    with pytest.raises(ReviewError, match="confirm"):
+        inbox.record_decision(key, report_id, "approved")
+    with pytest.raises(InvalidDeveloperKeyError):
+        inbox.record_decision(player, report_id, "approved")
+
+    service.start_preview(player, report_id)
+    previews = VerificationStore(store)
+    request = previews.claim()
+    assert request and previews.ready(request.id, "test-password")
+    service.save_feedback(player, report_id, request.id, "resolved")
+    shown = inbox.get_report(key, report_id)
+    assert shown["candidate"]["feedback"] == "resolved"
+    assert "logic_utils.py" in shown["candidate"]["diff"]
+    approved = inbox.record_decision(key, report_id, "approved")
+    assert approved["candidate_digest"] == artifact.digest
+    assert inbox.record_decision(key, report_id, "approved") == approved
+    with pytest.raises(ReviewError, match="different decision"):
+        inbox.record_decision(key, report_id, "rejected")

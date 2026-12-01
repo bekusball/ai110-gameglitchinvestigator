@@ -1,4 +1,4 @@
-"""Inspect saved reports with a private developer key."""
+"""Inspect reports and review validated repairs with a private developer key."""
 
 import argparse
 from getpass import GetPassWarning, getpass
@@ -8,7 +8,7 @@ import warnings
 
 from repair.developer import (
     DeveloperCredentialError, DeveloperReportService, InvalidDeveloperKeyError,
-    initialize_developer_key,
+    ReviewError, initialize_developer_key,
 )
 from repair.storage import StorageError
 
@@ -20,6 +20,9 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("list", help="List all saved report summaries, newest first.")
     show = commands.add_parser("show", help="Read one report and its diagnostic snapshot.")
     show.add_argument("report_id", help="The report ID from the inbox.")
+    for action in ("approve", "reject"):
+        command = commands.add_parser(action, help=f"Record a decision to {action} a player-confirmed candidate.")
+        command.add_argument("report_id", help="The report ID from the inbox.")
     args = parser.parse_args(argv)
 
     if args.command == "init":
@@ -45,8 +48,14 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         service = DeveloperReportService()
-        result = service.list_reports(key) if args.command == "list" else service.get_report(key, args.report_id)
-    except (DeveloperCredentialError, InvalidDeveloperKeyError, StorageError) as error:
+        if args.command == "list":
+            result = service.list_reports(key)
+        elif args.command == "show":
+            result = service.get_report(key, args.report_id)
+        else:
+            decision = "approved" if args.command == "approve" else "rejected"
+            result = service.record_decision(key, args.report_id, decision)
+    except (DeveloperCredentialError, InvalidDeveloperKeyError, StorageError, ReviewError) as error:
         print(str(error), file=sys.stderr)
         return 1
     except ValueError:

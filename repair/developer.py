@@ -16,6 +16,11 @@ import sqlite3
 from typing import Any
 
 from repair import storage
+from repair.diagnostics import matches_pinned_game, read_source_identity
+from repair.previews import DEFAULT_LOCAL_ROOT, PreviewError, ValidatedArtifact, load_validated_artifact
+from repair.validation import ValidationError, workspace_digest
+from repair.verification import CURRENT_CANDIDATE
+from repair.workspaces import WorkspaceError, open_candidate_workspace
 
 
 DEFAULT_CREDENTIAL_PATH = Path(__file__).resolve().parents[1] / ".local" / "developer-key.json"
@@ -30,6 +35,10 @@ class DeveloperCredentialError(RuntimeError):
 
 class InvalidDeveloperKeyError(ValueError):
     """The supplied key does not grant developer access."""
+
+
+class ReviewError(ValueError):
+    """The requested review does not match an eligible candidate."""
 
 
 def initialize_developer_key(path: Path | None = None) -> str:
@@ -87,27 +96,31 @@ def _authenticate(key: str | None, credential_path: Path) -> None:
 
 
 class DeveloperReportService:
-    """Authenticate each request, then read only explicitly selected report fields."""
+    """Authenticate report access and explicit candidate review decisions."""
 
-    def __init__(self, db_path: Path | None = None, *, credential_path: Path | None = None):
-        self._db_path = Path(storage.DEFAULT_DB_PATH if db_path is None else db_path)
+    def __init__(self, db_path: Path | None = None, *, credential_path: Path | None = None,
+                 local_root: Path = DEFAULT_LOCAL_ROOT):
+        self._db_path = Path(storage.default_database_path() if db_path is None else db_path)
         self._credential_path = Path(DEFAULT_CREDENTIAL_PATH if credential_path is None else credential_path)
+        self._local_root = local_root
 
     @contextmanager
-    def _connection(self, key: str | None):
+    def _connection(self, key: str | None, *, write: bool = False):
         _authenticate(key, self._credential_path)
         db = None
         try:
             # as_uri escapes spaces, '#' and '?' in local paths. Do not construct
             # ReportStore here: its initializer creates/migrates the database.
-            uri = self._db_path.resolve().as_uri() + "?mode=ro"
+            uri = self._db_path.resolve().as_uri() + ("?mode=rw" if write else "?mode=ro")
             db = sqlite3.connect(uri, uri=True, timeout=2.0)
             db.row_factory = sqlite3.Row
-            db.execute("BEGIN")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (2, 3, 4, 5, 6, storage.DATABASE_VERSION):
-                raise storage.SchemaVersionError("Unsupported report database schema; no migration was performed.")
-            yield db, version
+            with db:
+                db.execute("PRAGMA foreign_keys = ON")
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version not in (2, 3, 4, 5, 6, storage.DATABASE_VERSION):
+                    raise storage.SchemaVersionError("Unsupported report database schema; no migration was performed.")
+                yield db, version
         except (sqlite3.Error, OSError):
             raise storage.StorageError("Report storage is unavailable; try again in a moment.") from None
         finally:
@@ -131,6 +144,7 @@ class DeveloperReportService:
                 f"SELECT {columns}, r.snapshot_json FROM {tables} WHERE r.id = ?",
                 (report_id.strip(),),
             ).fetchone()
+            candidate = _review_candidate(db, version, report_id.strip()) if row is not None else None
         if row is None:
             return None
         result = dict(row)
@@ -140,7 +154,103 @@ class DeveloperReportService:
                 raise ValueError
         except (ValueError, TypeError):
             raise storage.StorageError("Report storage contains unreadable diagnostic data.") from None
+        if candidate is not None:
+            review = dict(candidate)
+            try:
+                artifact, diff = self._load_review_artifact(candidate)
+            except ReviewError as error:
+                review["evidence_error"] = str(error)
+            else:
+                review.update(revision=artifact.revision, image_id=artifact.image_id,
+                              diff=diff, checks=_check_summary(artifact.checks))
+            result["candidate"] = review
         return result
+
+    def _load_review_artifact(self, candidate: sqlite3.Row) -> tuple[ValidatedArtifact, str]:
+        try:
+            artifact = load_validated_artifact(candidate["investigation_id"], local_root=self._local_root)
+            with open_candidate_workspace(artifact.files, revision=artifact.revision, stable_widgets=artifact.general) as workspace:
+                if artifact.digest != candidate["candidate_digest"] or workspace_digest(workspace.path) != artifact.digest:
+                    raise ReviewError("The candidate no longer matches the validated report digest.")
+                return artifact, workspace.diff
+        except (OSError, PreviewError, WorkspaceError, ValidationError) as error:
+            raise ReviewError(f"Candidate evidence is unavailable. {error}") from None
+
+    def record_decision(self, key: str | None, report_id: str, decision: str) -> dict[str, Any]:
+        with self._connection(key) as (db, version):
+            if not isinstance(report_id, str) or not report_id.strip() or len(report_id) > 128:
+                raise ReviewError("Report unavailable.")
+            report_id = report_id.strip()
+            if decision not in ("approved", "rejected"):
+                raise ReviewError("Invalid review decision.")
+            candidate = _review_candidate(db, version, report_id)
+            previous = _decision_result(candidate, decision)
+            if previous is not None:
+                return previous
+        assert candidate is not None
+        artifact, _ = self._load_review_artifact(candidate)
+        try:
+            with open_candidate_workspace(revision=artifact.revision) as baseline:
+                if not matches_pinned_game(read_source_identity()["digest"], baseline.path):
+                    raise ReviewError("The live game has changed since this candidate was tested.")
+        except (OSError, ValueError, WorkspaceError) as error:
+            if isinstance(error, ReviewError):
+                raise
+            raise ReviewError("Could not verify the current game source.") from None
+        with self._connection(key, write=True) as (db, version):
+            current = _review_candidate(db, version, report_id)
+            previous = _decision_result(current, decision)
+            if previous is not None:
+                return previous
+            assert current is not None
+            fields = ("investigation_id", "candidate_digest", "preview_id")
+            if any(current[field] != candidate[field] for field in fields):
+                raise ReviewError("This report's verified candidate has changed. Review it again.")
+            created_at = storage._utc_now()
+            db.execute("""INSERT INTO candidate_reviews(report_id, candidate_digest, decision, created_at)
+                VALUES (?, ?, ?, ?)""", (report_id, artifact.digest, decision, created_at))
+            return {"report_id": report_id, "candidate_digest": artifact.digest,
+                    "decision": decision, "created_at": created_at}
+
+
+def _review_candidate(db: sqlite3.Connection, version: int, report_id: str) -> sqlite3.Row | None:
+    if version < 4:
+        return None
+    feedback = ("LEFT JOIN candidate_feedback AS f ON f.report_id = c.report_id "
+                "AND f.candidate_digest = c.candidate_digest") if version >= 5 else ""
+    feedback_columns = "f.verdict AS feedback, f.preview_id" if feedback else "NULL AS feedback, NULL AS preview_id"
+    review = ("LEFT JOIN candidate_reviews AS d ON d.report_id = c.report_id "
+              "AND d.candidate_digest = c.candidate_digest") if version >= 6 else ""
+    review_columns = "d.decision, d.created_at AS decided_at" if review else "NULL AS decision, NULL AS decided_at"
+    return db.execute(f"""WITH c AS (
+        SELECT r.id AS report_id, a.number AS attempt_number, a.investigation_id, a.candidate_digest
+        {CURRENT_CANDIDATE} AND r.id = ?
+    ) SELECT c.*, {feedback_columns}, {review_columns} FROM c {feedback} {review}""", (report_id,)).fetchone()
+
+
+def _decision_result(candidate: sqlite3.Row | None, decision: str) -> dict[str, Any] | None:
+    if candidate is None or candidate["feedback"] != "resolved":
+        raise ReviewError("A player must confirm this validated candidate before developer review.")
+    if candidate["decision"] is None:
+        return None
+    if candidate["decision"] != decision:
+        raise ReviewError("A different decision was already saved for this candidate.")
+    return {"report_id": candidate["report_id"], "candidate_digest": candidate["candidate_digest"],
+            "decision": decision, "created_at": candidate["decided_at"]}
+
+
+def _check_summary(checks: dict[str, dict]) -> dict:
+    summary = {}
+    for label, result in checks.items():
+        entry = {"status": result["status"], "exit_code": result["exit_code"]}
+        report = result.get("report")
+        if isinstance(report, dict) and isinstance(report.get("cases"), list):
+            for outcome in ("passed", "assertion_failure"):
+                entry[outcome] = sum(
+                    isinstance(case, dict) and case.get("outcome") == outcome for case in report["cases"]
+                )
+        summary[label] = entry
+    return summary
 
 
 def _report_selection(version: int) -> tuple[str, str]:
