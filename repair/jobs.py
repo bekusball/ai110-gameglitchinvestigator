@@ -21,7 +21,7 @@ _ACTIVE_ATTEMPT = """
 
 WorkerOutcome = Literal[
     "unsupported", "setup_failed", "simulated_complete", "generation_error", "failed_checks",
-    "validated", "provider_declined", "source_mismatch",
+    "validated", "provider_declined", "source_mismatch", "no_ai_notice", "private_credentials",
 ]
 
 
@@ -135,7 +135,9 @@ class RepairQueue:
                 raise ValueError("A validated result requires an investigation and candidate digest")
         elif candidate_digest is not None:
             raise ValueError("Only validated attempts may publish a candidate digest")
-        expected = "claimed" if outcome in ("unsupported", "setup_failed", "source_mismatch") else "dispatched"
+        expected = "claimed" if outcome in (
+            "unsupported", "setup_failed", "source_mismatch", "no_ai_notice", "private_credentials",
+        ) else "dispatched"
         with self._store._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             now = self._clock()
@@ -154,7 +156,7 @@ class RepairQueue:
                         outcome: WorkerOutcome, now: float) -> str:
         if outcome == "setup_failed":
             return self._retry_setup(db, job, outcome, now)
-        if outcome in ("unsupported", "provider_declined", "source_mismatch"):
+        if outcome in ("unsupported", "provider_declined", "source_mismatch", "no_ai_notice", "private_credentials"):
             reason = "no_matching_hint" if outcome == "unsupported" else outcome
             self._finish_attempt(db, job, "unsupported", reason, now)
             return self._release(db, job, "unsupported", reason, now)

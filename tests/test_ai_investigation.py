@@ -217,7 +217,7 @@ def test_valid_proposal_reaches_validator_and_retains_evidence(transport, local_
     def validate(files, *, image_id):
         results.append(files)
         assert image_id == IMAGE_ID
-        return SimpleNamespace(verdict="validated", reason=None), local_ready / "validation.json"
+        return SimpleNamespace(verdict="validated", reason=None, candidate_digest="b" * 64), local_ready / "validation.json"
 
     monkeypatch.setattr(investigation, "validate_candidate", validate)
     record, path = investigation.run_investigation(

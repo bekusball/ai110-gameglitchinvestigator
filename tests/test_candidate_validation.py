@@ -32,7 +32,7 @@ def test_candidate_exit_success_without_test_evidence_is_rejected():
 @pytest.fixture
 def prepared(tmp_path, monkeypatch):
     @contextmanager
-    def open_workspace(replacements=None):
+    def open_workspace(replacements=None, *, stable_widgets=False):
         with TemporaryDirectory(dir=tmp_path) as directory:
             path = Path(directory)
             (path / "logic_utils.py").write_text("original\n", encoding="utf-8")
@@ -87,6 +87,17 @@ def test_records_all_six_checks_and_matches_only_the_exact_candidate(prepared, m
         assert not validation.matches_validated_candidate(evidence, candidate, image_id="sha256:" + "b" * 64)
         (candidate.path / "logic_utils.py").write_text("changed after validation\n")
         assert not validation.matches_validated_candidate(evidence, candidate, image_id=IMAGE_ID)
+
+
+def test_general_validation_uses_only_stable_suite_and_report_regression(prepared, monkeypatch):
+    _, evidence_dir = prepared
+    monkeypatch.setattr(validation, "run_candidate", _valid_checks)
+    evidence, _ = validation.validate_candidate(REPLACEMENTS, evidence_dir=evidence_dir, general=True)
+    assert evidence.verdict == "validated"
+    assert evidence.schema_version == 2
+    assert set(evidence.checks) == {
+        f"{side}.{check}" for side in ("baseline", "candidate") for check in ("ordinary", "regression")
+    }
 
 
 @pytest.mark.parametrize(("defect", "expected_reason"), [

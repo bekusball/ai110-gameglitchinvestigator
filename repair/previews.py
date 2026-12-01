@@ -49,6 +49,8 @@ class ValidatedArtifact:
     image_id: str
     digest: str
     files: dict[str, str]
+    checks: dict[str, dict]
+    general: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,7 +80,7 @@ def _read_record(path: Path) -> dict:
         if len(raw) > _MAX_RECORD_BYTES:
             raise ValueError
         record = json.loads(raw, object_pairs_hook=_unique_object)
-        if not isinstance(record, dict) or type(record.get("schema_version")) is not int or record["schema_version"] != 1:
+        if not isinstance(record, dict) or type(record.get("schema_version")) is not int or record["schema_version"] not in (1, 2):
             raise ValueError
     except (OSError, ValueError, RecursionError):
         raise PreviewError(f"Could not read local {path.parent.name} evidence for {path.stem}.") from None
@@ -93,6 +95,7 @@ def load_validated_artifact(run_id: str, *, local_root: Path = DEFAULT_LOCAL_ROO
     investigation = _read_record(local_root / "ai-investigations" / f"{run_id}.json")
     if investigation.get("run_id") != run_id or investigation.get("status") != "validated":
         raise PreviewError("The investigation must have reached a validated result.")
+    general = investigation["schema_version"] == 2
     if investigation.get("revision") != BASELINE_REVISION:
         raise PreviewError("The investigation does not use the pinned game revision.")
     image_id = investigation.get("image_id")
@@ -105,29 +108,35 @@ def load_validated_artifact(run_id: str, *, local_root: Path = DEFAULT_LOCAL_ROO
             or validation_path != local_root / "validation" / f"{validation_path.stem}.json"):
         raise PreviewError("The investigation must link to a local validation record.")
     validation = _read_record(validation_path)
-    if (validation.get("run_id") != validation_path.stem or validation.get("verdict") != "validated"
+    if (validation["schema_version"] != investigation["schema_version"]
+            or validation.get("run_id") != validation_path.stem or validation.get("verdict") != "validated"
             or validation.get("revision") != BASELINE_REVISION or validation.get("image_id") != image_id):
         raise PreviewError("The investigation needs matching successful validation evidence.")
     checks = validation.get("checks")
-    if not isinstance(checks, dict) or checks.keys() != _EXPECTED_EXITS.keys() or any(
+    expected_exits = {name: code for name, code in _EXPECTED_EXITS.items()
+                      if not general or not name.endswith(".trusted_hint")}
+    if not isinstance(checks, dict) or checks.keys() != expected_exits.keys() or any(
         not isinstance(checks[name], dict) or checks[name].get("status") != "exited"
         or checks[name].get("image_id") != image_id or type(checks[name].get("exit_code")) is not int
         or checks[name]["exit_code"] != exit_code
-        for name, exit_code in _EXPECTED_EXITS.items()
+        for name, exit_code in expected_exits.items()
     ):
         raise PreviewError("The validation record is missing the required test results.")
     digest = validation.get("candidate_digest")
     if not isinstance(digest, str) or _DIGEST.fullmatch(digest) is None:
         raise PreviewError("The validation record is missing the candidate digest.")
+    if general and investigation.get("candidate_digest") != digest:
+        raise PreviewError("The investigation and validation candidate digests differ.")
     proposal = investigation.get("proposal")
     if not isinstance(proposal, dict) or proposal.keys() != {"finding", "files"}:
         raise PreviewError("The investigation is missing its saved candidate files.")
     try:
-        files = parse_proposal(json.dumps({"disposition": "supported", **proposal}, ensure_ascii=False)).files
+        files = parse_proposal(json.dumps({"disposition": "supported", **proposal}, ensure_ascii=False),
+                               general=general).files
     except (ProposalError, RecursionError):
         raise PreviewError("The saved candidate files do not meet the proposal contract.") from None
     assert files is not None
-    return ValidatedArtifact(BASELINE_REVISION, image_id, digest, files)
+    return ValidatedArtifact(BASELINE_REVISION, image_id, digest, files, checks, general)
 
 
 def _check_engine(docker: _Docker, candidate_image: str, gateway_image: str) -> None:
@@ -264,7 +273,10 @@ def open_candidate_preview(
         raise PreviewError("Set GGI_PREVIEW_PROXY_IMAGE_ID to the full local Caddy image ID.")
     try:
         with ExitStack() as resources:
-            workspace = resources.enter_context(open_candidate_workspace(artifact.files, revision=artifact.revision))
+            options = {"stable_widgets": True} if artifact.general else {}
+            workspace = resources.enter_context(open_candidate_workspace(
+                artifact.files, revision=artifact.revision, **options,
+            ))
             if workspace_digest(workspace.path) != artifact.digest:
                 raise PreviewError("The rebuilt candidate no longer matches the validated digest.")
             _check_port_available()

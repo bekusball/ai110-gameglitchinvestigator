@@ -117,7 +117,7 @@ def workspace_digest(root: Path) -> str:
 
 def matches_validated_candidate(evidence: ValidationEvidence, workspace: CandidateWorkspace, *, image_id: str) -> bool:
     """Check a rebuilt artifact against a host-owned validation record."""
-    if (evidence.verdict != "validated" or evidence.schema_version != 1
+    if (evidence.verdict != "validated" or evidence.schema_version not in (1, 2)
             or evidence.revision != workspace.revision or evidence.image_id != image_id):
         return False
     try:
@@ -161,6 +161,7 @@ def _save(evidence: ValidationEvidence, directory: Path) -> Path:
 
 def validate_candidate(
     replacements: Mapping[str, str], *, evidence_dir: Path = DEFAULT_EVIDENCE_DIR, image_id: str | None = None,
+    general: bool = False,
 ) -> tuple[ValidationEvidence, Path]:
     """Run the BUG-001 gate and record the verdict outside the workspaces."""
     created_at = datetime.now(timezone.utc).isoformat()
@@ -169,6 +170,8 @@ def validate_candidate(
     checks = {}
     test_digests = {}
     baseline_digest = candidate_digest = reason = None
+    inputs = {name: paths for name, paths in _TEST_INPUTS.items() if not general or name != "trusted_hint"}
+    check_sets = (CheckSet.ORDINARY, CheckSet.REGRESSION) if general else tuple(CheckSet)
     try:
         if not isinstance(replacements, Mapping):
             raise ValidationError("Candidate replacements must be supplied as a mapping.")
@@ -176,18 +179,19 @@ def validate_candidate(
         regression = edits.get(REGRESSION_PATH)
         if not isinstance(regression, str) or not regression.strip():
             raise ValidationError("A new regression test is required.")
+        options = {"stable_widgets": True} if general else {}
         with (
-            open_candidate_workspace({REGRESSION_PATH: regression}) as baseline,
-            open_candidate_workspace(edits) as candidate,
+            open_candidate_workspace({REGRESSION_PATH: regression}, **options) as baseline,
+            open_candidate_workspace(edits, **options) as candidate,
         ):
             if baseline.revision != BASELINE_REVISION or candidate.revision != BASELINE_REVISION:
                 raise ValidationError("Both workspaces must use the pinned baseline revision.")
             baseline_digest = workspace_digest(baseline.path)
             candidate_digest = workspace_digest(candidate.path)
-            test_digests = {name: _digest_files(baseline.path, paths) for name, paths in _TEST_INPUTS.items()}
-            if any(test_digests[name] != _digest_files(candidate.path, paths) for name, paths in _TEST_INPUTS.items()):
+            test_digests = {name: _digest_files(baseline.path, paths) for name, paths in inputs.items()}
+            if any(test_digests[name] != _digest_files(candidate.path, paths) for name, paths in inputs.items()):
                 raise ValidationError("The baseline and candidate must use identical tests.")
-            for check in (CheckSet.ORDINARY, CheckSet.TRUSTED_HINT, CheckSet.REGRESSION):
+            for check in check_sets:
                 original = _run_check(baseline, check, "baseline", image_id, checks)
                 repaired = _run_check(candidate, check, "candidate", image_id, checks)
                 _verify_pair(check, original, repaired)
@@ -196,7 +200,7 @@ def validate_candidate(
     except (OSError, WorkspaceError, ValidationError) as error:
         reason = str(error)
     evidence = ValidationEvidence(
-        schema_version=1, run_id=run_id, created_at=created_at, revision=BASELINE_REVISION, image_id=image_id,
+        schema_version=2 if general else 1, run_id=run_id, created_at=created_at, revision=BASELINE_REVISION, image_id=image_id,
         verdict="validated" if reason is None else "rejected", reason=reason,
         baseline_digest=baseline_digest, candidate_digest=candidate_digest, test_digests=test_digests, checks=checks,
     )

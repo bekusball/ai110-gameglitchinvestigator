@@ -15,6 +15,7 @@ _INVESTIGATION_LABELS = {
     "queued": "Queued",
     "investigating": "Investigating",
     "simulated_complete": "Simulation complete",
+    "validated": "Validated",
     "unsupported": "Unsupported",
     "failed": "Failed",
     "attempts_exhausted": "Attempts exhausted",
@@ -25,8 +26,12 @@ _INVESTIGATION_EXPLANATIONS = {
     "no_matching_hint": "The demo only supports reports with a reversed hint in the saved gameplay.",
     "setup_failed": "The worker could not start the investigation after retrying.",
     "setup_expired": "The worker did not start the investigation before its claim expired.",
-    "generation_error": "The simulation encountered an error during generation.",
-    "failed_checks": "The simulated checks failed.",
+    "generation_error": "The worker could not generate a candidate. Check the worker terminal for details.",
+    "failed_checks": "The candidate did not pass validation.",
+    "provider_declined": "The AI could not propose a testable repair for this report.",
+    "source_mismatch": "The report came from a different version of the game.",
+    "no_ai_notice": "This report was saved before the AI submission notice. Submit it again to request AI repair.",
+    "private_credentials": "The report contains private credentials. Remove them before submitting again.",
     "outcome_unknown": "The worker did not record the attempt's outcome before its claim expired.",
 }
 

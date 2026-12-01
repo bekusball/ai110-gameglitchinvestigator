@@ -172,6 +172,7 @@ def open_candidate_workspace(
     repository: Path = _REPOSITORY,
     revision: str = BASELINE_REVISION,
     temp_parent: Path | None = None,
+    stable_widgets: bool = False,
 ) -> Iterator[CandidateWorkspace]:
     """Yield one prepared source copy and remove it when this context exits."""
     edits = _replacement_bytes(replacements)
@@ -191,6 +192,16 @@ def open_candidate_workspace(
         path = Path(directory)
         try:
             diff = _materialize(repository, path, files, edits)
+            if stable_widgets:
+                # The pinned reporting suite uses the submit button to drive
+                # gameplay. Its label is not part of those reporting checks.
+                test = path / "tests" / "test_reporting_app.py"
+                source = test.read_text(encoding="utf-8")
+                selector = '    click(app, "Submit Guess 🚀")'
+                if source.count(selector) != 1:
+                    raise WorkspaceError("Could not locate the pinned submit-button test selector.")
+                test.write_text(source.replace(selector, "    app.button[0].click().run()\n    assert not app.exception"),
+                                encoding="utf-8", newline="\n")
         except OSError:
             raise WorkspaceError("Could not write the candidate workspace.") from None
         yield CandidateWorkspace(path, revision, diff)

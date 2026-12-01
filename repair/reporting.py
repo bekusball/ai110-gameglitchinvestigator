@@ -10,6 +10,7 @@ from repair.storage import ReportStore
 
 
 _RECOVERY_CODE = re.compile(r"ggi_[0-9a-f]{64}")
+_PRIVATE_CREDENTIAL = re.compile(r"ggi_(?:dev_)?[0-9a-f]{64}|sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}")
 _REPORT_FIELDS = (
     "id", "created_at", "description", "expected_behavior", "status",
     "investigation_status", "investigation_reason",
@@ -37,8 +38,8 @@ def _reject_pasted_codes(snapshot, *text_fields):
         if isinstance(event, dict)
     ) if isinstance(events, list) else ()
     for text in (*text_fields, *hints):
-        if isinstance(text, str) and _RECOVERY_CODE.search(text):
-            raise ValueError("Remove the recovery code before submitting the report")
+        if isinstance(text, str) and _PRIVATE_CREDENTIAL.search(text):
+            raise ValueError("Remove the recovery code or other private credentials before submitting the report")
 
 
 class ReportService:

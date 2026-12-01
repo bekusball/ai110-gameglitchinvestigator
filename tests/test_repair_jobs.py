@@ -392,6 +392,13 @@ def test_worker_command_processes_at_most_one_job_per_invocation(reports):
     assert run_worker() == {}
 
 
+def test_live_worker_keeps_pre_notice_report_local(reports):
+    store, service, code = reports
+    report = submit(reports)
+    assert process_one(RepairQueue(store), provider_factory=lambda: pytest.fail("provider must not be called"))
+    assert service.get_report(code, report["id"])["investigation_reason"] == "no_ai_notice"
+
+
 def test_both_report_clis_show_current_progress(reports, tmp_path, monkeypatch, capsys):
     store, _, player_code = reports
     report = submit(reports)
