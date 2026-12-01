@@ -176,7 +176,7 @@ def test_missing_database_is_not_created(inbox, capsys):
     assert not inbox[0].exists()
 
 
-@pytest.mark.parametrize("version", [0, 1, 3, 99])
+@pytest.mark.parametrize("version", [0, 1, 4, 99])
 def test_schema_version_is_rejected_without_migration(inbox, capsys, version):
     db_path, _, _ = inbox
     storage.ReportStore(db_path)
@@ -269,7 +269,9 @@ def test_key_replacement_invalidates_old_key(inbox, reports, monkeypatch, capsys
     _, credential_path, old_key = inbox
     credential_path.unlink()
     assert developer_inbox.main(["init"]) == 0
-    new_key = re.search(r"ggi_dev_[0-9a-f]{64}", capsys.readouterr().out).group()
+    match = re.search(r"ggi_dev_[0-9a-f]{64}", capsys.readouterr().out)
+    assert match is not None, "Key initialization must print the new key"
+    new_key = match.group()
     assert new_key != old_key
     assert developer_inbox.main(["list"]) == 1
     assert "invalid" in capsys.readouterr().err

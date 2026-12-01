@@ -13,7 +13,7 @@ The reporting service checks the code before accepting a submission or reading
 report history. It derives the owner from the matching hash. Another player’s
 report and a missing report both produce the same unavailable result. Player
 responses include the report ID, timestamp, description, expected behavior,
-and status. The diagnostic snapshot stays in internal storage. The submission
+receipt status, and investigation progress. The diagnostic snapshot stays in internal storage. The submission
 service rejects recovery-code-shaped text in report fields and recorded hints,
 so accidentally pasting a code does not save it in a report.
 
@@ -22,12 +22,14 @@ to recover their history. There is no reset or replacement flow.
 
 ## Database Upgrade
 
-SQLite opens a step 04 database and upgrades it to version 2 in one transaction.
-Version 2 adds an optional `recovery_code_hash` column on `players` and a unique
+Version 2 added an optional `recovery_code_hash` column on `players` and a unique
 index for the hashes. Existing players and reports survive. Demo players
 created before codes existed retain a null hash and remain accessible through
 internal storage. Those records cannot be recovered through the player service.
-The diagnostic snapshot format remains version 1.
+The current storage upgrades v1 or v2 databases to v3 in one transaction and
+preserves legacy identities and reports. Version 3 adds the
+[investigation queue](repair-worker.md). The diagnostic snapshot format remains
+version 1.
 
 ## Manual Check Before Commit
 

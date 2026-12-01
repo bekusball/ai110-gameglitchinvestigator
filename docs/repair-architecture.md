@@ -1,6 +1,6 @@
 # Repair Architecture and UML
 
-This document tracks the implemented boundaries and the agreed next step.
+This document tracks the reporting, developer inbox, and worker boundaries.
 The Mermaid blocks render as UML-style sequence and state diagrams in compatible
 Markdown viewers, including GitHub. Keep them updated when those boundaries change.
 
@@ -8,12 +8,15 @@ Markdown viewers, including GitHub. Keep them updated when those boundaries chan
 
 Streamlit and the player CLI use `ReportService`, which resolves ownership from
 private recovery codes. `ReportStore` owns report writes and schema initialization.
-Reports and frozen diagnostics live in local SQLite, currently schema version 2.
+Reports and frozen diagnostics live in local SQLite. Schema v3 adds the job and
+attempt tables. Initialization migrates v1 or v2 in one transaction and leaves
+legacy reports without jobs.
 
 The developer CLI uses `DeveloperReportService` for authenticated, read-only
 cross-player access. It never constructs the writable `ReportStore`. Its separate
 credential file holds a SHA-256 hash of a randomly generated 256-bit developer key.
-Authentication happens on every request, before opening SQLite. The local account
+Authentication happens on every request, before opening SQLite. The inbox reads
+both v2 and v3 and includes investigation status with each report. The local account
 and filesystem are trusted; direct file access is outside this authentication boundary.
 
 ```mermaid
@@ -38,8 +41,8 @@ sequenceDiagram
         Service-->>CLI: Authentication error
         CLI-->>Developer: Error only, no report data
     else Authenticated
-        Service->>DB: Open mode=ro and check schema
-        Service->>DB: Select allowed report fields
+        Service->>DB: Open mode=ro and check for v2 or v3
+        Service->>DB: Select report fields and investigation progress
         DB-->>Service: Summary rows or report and snapshot
         Service->>DB: Close connection
         Service-->>CLI: Result or safe storage error
@@ -51,36 +54,32 @@ The [developer inbox guide](developer-inbox.md) covers setup and the manual chec
 Developer inspection neither starts nor approves investigations. The web review
 dashboard and approval/rejection decisions remain in Milestone 5.
 
-## Planned: step 07 investigation queue
+## Implemented — Step 07 investigation queue
 
-**Not implemented in the inbox commit.** Extend the same SQLite database and run
-a separate Python worker. No external queue service is required for this local
-milestone. Test the workflow with deterministic fake adapters before integrating
-the real sandbox, validator, and AI provider in steps 09–11.
+Streamlit and the separate Python worker share local SQLite. The worker checks
+for eligible work and expired leases at startup and every two seconds while idle.
+The player checks progress with **Refresh reports** or through normal game
+interactions. See the [worker guide](repair-worker.md) for commands.
 
-- Insert a new report and its initial job in one transaction. An identical
+- The store inserts a new report and its initial job in one transaction. An identical
   submission retry returns the existing report/job; conflicting content retains
   the current rejection behavior. Existing M2 reports remain readable and are
   not backfilled into the queue, including when their submissions are retried.
-- The UI returns after the transaction and shows progress in My reports. It does
-  not wait for worker execution or a developer action.
-- Claim work durably with an expiring lease and ownership token. Reserve the
-  attempt budget atomically; stale workers cannot dispatch or publish results
-  after a replacement claim has taken ownership.
-- Default to two configurable generation attempts per report. Record dispatch
-  durably before invoking generation; failure or uncertain completion after
-  dispatch consumes that attempt. A crash in the gap before the actual call is
-  conservatively counted as dispatched.
-- Allow at most two infrastructure retries before dispatch for a reserved
-  attempt. Persist the counter across worker restarts; exhausting it produces a
-  clear failure rather than an unbounded requeue. Repeated infrastructure claims
-  do not consume new generation attempts.
-- On post-dispatch failure or expiry, retain the consumed attempt and permit a
-  new attempt only within the remaining budget. Unsupported reports terminate
-  without automatic retries. Record failures and exhausted budgets for players.
-- A fake successful outcome demonstrates orchestration only. It cannot produce
-  a validated artifact or preview eligibility. Real validation is step 10;
-  provider-backed repair is step 11, and private previews begin in Milestone 4.
+- The worker atomically claims the oldest eligible job, reserves its attempt,
+  and assigns a 30-second lease with a unique ownership token. SQLite checks
+  ownership and expiry when the worker records dispatch or an outcome.
+- Each job stores its generation limit at submission, with two attempts by
+  default. The worker records dispatch before invoking the adapter. Failure
+  or uncertainty after dispatch consumes that attempt, including a crash
+  between the durable record and the call.
+- A setup failure or expired pre-dispatch claim can reuse its reservation after
+  two seconds, for up to two retries. The counter persists across restarts.
+  Post-dispatch failures wait two seconds and reserve a new attempt within
+  the remaining budget. The worker records terminal reasons for report views.
+- The demo adapter recognizes reversed hints from saved events and marks other
+  reports unsupported before dispatch. **Simulation complete** describes the
+  orchestration result. Candidate validation arrives in step 10, provider-backed
+  repair in step 11, and private previews in Milestone 4.
 
 ```mermaid
 sequenceDiagram
@@ -92,38 +91,47 @@ sequenceDiagram
     Player->>App: Submit report
     App->>DB: Transaction: report plus unique initial job
     DB-->>App: Commit report and job, or return existing pair
-    App-->>Player: Return immediately with report status
-    Worker->>DB: Atomically claim job and reserve budget
+    App-->>Player: Confirm receipt and show progress
+    Worker->>DB: Poll for due jobs and expired claims
+    Worker->>DB: Recover expired claims and claim oldest ready job
     DB-->>Worker: Lease, ownership token, attempt reservation
-    Worker->>DB: Verify ownership and durably record dispatch
-    DB-->>Worker: Dispatch authorized within budget
-    Worker->>Adapter: Process bounded attempt
-    Adapter-->>Worker: Outcome or failure
-    Worker->>DB: Record transition only if ownership is still valid
-    Player->>App: Check My reports
+    Worker->>Adapter: Check frozen hint evidence outside transaction
+    alt Supported
+        Worker->>DB: Check lease and record dispatch
+        DB-->>Worker: Dispatch saved
+        Worker->>Adapter: Simulate generation outside transaction
+        Adapter-->>Worker: Simulation outcome or error
+        Worker->>DB: Record outcome under valid ownership
+    else Unsupported
+        Worker->>DB: Record unsupported under valid ownership
+    else Setup failure
+        Worker->>DB: Record retry or terminal failure
+    end
+    Player->>App: Select Refresh reports
     App->>DB: Read owned report progress
     DB-->>App: Status and safe explanation
     App-->>Player: Progress or outcome
 ```
 
-### Planned job and attempt lifecycle
+### Job and attempt lifecycle
 
-This diagram describes the control flow, not a committed database schema or
-player-facing status vocabulary. Step 07 must turn it into tested transitions.
+The persisted job phase controls player progress. **Investigating** covers
+both claimed and dispatched jobs. The attempt record stores dispatch time,
+completion time, retry count, and outcome.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Queued: New report transaction
     Queued --> Claimed: Atomic lease and budget reservation
+    Claimed --> Unsupported: Saved evidence falls outside demo scope
     Claimed --> Dispatched: Persist dispatch under current ownership
     Claimed --> Queued: Pre-dispatch failure or expiry, retries remain
     Claimed --> Failed: Pre-dispatch retry limit exhausted
-    Dispatched --> ProcessingFinished: Adapter succeeds
-    Dispatched --> Unsupported: Issue is unsupported
+    Dispatched --> SimulationComplete: Adapter succeeds
     Dispatched --> AttemptFailed: Failure or expired lease with uncertain result
     AttemptFailed --> Queued: Another generation attempt remains
     AttemptFailed --> Exhausted: Generation budget exhausted
-    ProcessingFinished --> [*]
+    SimulationComplete --> [*]
     Unsupported --> [*]
     Failed --> [*]
     Exhausted --> [*]
@@ -131,9 +139,8 @@ stateDiagram-v2
         Pre-dispatch retry count survives restart.
         Stale ownership cannot publish updates.
     end note
-    note right of ProcessingFinished
-        Fake success is simulation only.
-        Preview eligibility requires later validation.
+    note right of SimulationComplete
+        Later candidate validation determines preview eligibility.
     end note
 ```
 

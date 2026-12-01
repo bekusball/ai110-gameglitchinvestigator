@@ -10,7 +10,10 @@ from repair.storage import ReportStore
 
 
 _RECOVERY_CODE = re.compile(r"ggi_[0-9a-f]{64}")
-_REPORT_FIELDS = ("id", "created_at", "description", "expected_behavior", "status")
+_REPORT_FIELDS = (
+    "id", "created_at", "description", "expected_behavior", "status",
+    "investigation_status", "investigation_reason",
+)
 
 
 class InvalidRecoveryCodeError(ValueError):
@@ -21,7 +24,7 @@ def _digest(code: str) -> bytes:
     return sha256(code.encode("ascii")).digest()
 
 
-def _summary(report: dict[str, Any]) -> dict[str, str]:
+def _summary(report: dict[str, Any]) -> dict[str, str | None]:
     return {field: report[field] for field in _REPORT_FIELDS}
 
 
@@ -58,7 +61,7 @@ class ReportService:
         raise InvalidRecoveryCodeError("Recovery code is invalid")
 
     def submit_report(self, recovery_code: str | None, *, submission_id, description,
-                      snapshot, expected_behavior="") -> dict[str, str]:
+                      snapshot, expected_behavior="") -> dict[str, str | None]:
         owner_id = self._owner_id(recovery_code)
         _reject_pasted_codes(snapshot, submission_id, description, expected_behavior)
         report = self._store.submit_report(
@@ -67,11 +70,11 @@ class ReportService:
         )
         return _summary(report)
 
-    def list_reports(self, recovery_code: str | None) -> list[dict[str, str]]:
+    def list_reports(self, recovery_code: str | None) -> list[dict[str, str | None]]:
         owner_id = self._owner_id(recovery_code)
         return [_summary(report) for report in self._store.list_reports(owner_id)]
 
-    def get_report(self, recovery_code: str | None, report_id: str) -> dict[str, str] | None:
+    def get_report(self, recovery_code: str | None, report_id: str) -> dict[str, str | None] | None:
         owner_id = self._owner_id(recovery_code)
         report = self._store.get_report(owner_id, report_id)
         return _summary(report) if report is not None else None

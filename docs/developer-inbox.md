@@ -1,8 +1,7 @@
 # Developer CLI Inbox
 
-The local developer inbox reads reports from every player, including their
-frozen diagnostic snapshots. It does not change reports, start investigations,
-or approve repairs. The game and player report history work as before.
+The local developer inbox provides read-only access to all player reports,
+their investigation progress, and their frozen diagnostic snapshots.
 
 ## Set up a private developer key
 
@@ -36,22 +35,21 @@ Do not put the key in a command argument. Player recovery codes cannot unlock
 the developer inbox.
 
 `list` returns indented JSON with report ID, creation time, description, expected
-behavior, and status, newest first (ID descending breaks timestamp ties). An
+behavior, receipt status, investigation status, and an outcome reason. Results
+appear newest first (ID descending breaks timestamp ties). An
 empty database returns `[]`. `show` adds the exact saved diagnostic snapshot,
 including game state, recent events, and source revision/digest. These are the
 values captured when the player opened the report, not the current game state.
 Internal ownership identifiers and credential hashes are excluded. JSON escapes
 terminal control characters and non-ASCII characters in player text.
 
-Reports still have `received` status at this checkpoint. Automatic investigation
-and repair progress are planned for step 07. Existing reports will remain
-available but will not be automatically queued when that step is introduced.
+The `status` field records receipt as `received`. `investigation_status` and
+`investigation_reason` record the worker's progress and outcome. Reports saved
+before the migration show `not_queued`. See the [worker guide](repair-worker.md).
 
-The inbox opens `.local/reports.sqlite3` in SQLite read-only mode, supports the
-current version 2 schema, and closes each connection after its request. It does
-not initialize missing databases or migrate older ones. Start the existing game
-to initialize its storage and submit reports through **Report a bug**. Unexpected
-schema versions require developer investigation; the inbox leaves them alone.
+The inbox opens `.local/reports.sqlite3` in SQLite read-only mode, supports
+schemas v2 and v3, and closes each connection after its request. Reporting and
+worker startup handle initialization and migration.
 
 Success returns exit code 0, input/authentication/storage failures return 1,
 command syntax errors return 2, and cancellation at the key prompt returns 130.
@@ -102,4 +100,4 @@ Automated verification:
 
 The last command must still report the seven documented failures. It is separate
 from the passing ordinary suite. See the [architecture and UML diagrams](repair-architecture.md)
-for the implemented inbox boundary and planned investigation queue.
+for the inbox and the investigation queue.

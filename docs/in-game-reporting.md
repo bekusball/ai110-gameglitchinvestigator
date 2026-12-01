@@ -6,10 +6,11 @@ The form attaches game state and recent gameplay from the moment you opened it.
 If you keep playing, the open draft retains that earlier snapshot. Cancel the
 draft and open a new report to capture a different moment.
 
-Reports have a **Received** status. The app saves them to `.local/reports.sqlite3`
-on this computer. Automated investigation comes in a later milestone. If saving
-fails, retry with the same draft. The storage layer uses the same submission ID
-to avoid duplicate reports.
+**Received** confirms that the app saved your report to `.local/reports.sqlite3`
+on this computer. New reports enter the local investigation queue. Use
+**Refresh reports** in **My reports** to check progress when the
+[worker is running](repair-worker.md). If saving fails, retry with the same
+draft so the app can use the original submission ID and avoid duplicates.
 
 ## Returning to Your Reports
 
@@ -30,7 +31,7 @@ From the project folder, list your reports or retrieve one by its report ID:
 
 Enter the same recovery code you use under **My reports**. The terminal hides
 what you type. The command returns the same report details as the web UI in
-JSON. An empty history prints `[]`.
+JSON, including investigation progress. An empty history prints `[]`.
 
 ## Verify Reporting Locally
 

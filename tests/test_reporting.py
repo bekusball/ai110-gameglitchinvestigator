@@ -38,7 +38,10 @@ def test_one_code_restores_entire_history_after_reopening_database(tmp_path, rep
     summaries = reopened.list_reports(f"  {code}\n")
     assert summaries == [second, first]
     assert reopened.get_report(code, first["id"]) == first
-    assert set(first) == {"id", "created_at", "description", "expected_behavior", "status"}
+    assert set(first) == {
+        "id", "created_at", "description", "expected_behavior", "status",
+        "investigation_status", "investigation_reason",
+    }
     assert first["status"] == "received"
 
 
@@ -169,7 +172,8 @@ def test_storage_upgrades_v1_in_place_and_preserves_legacy_reports(tmp_path):
 
     store = ReportStore(path)
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (3,)
+        assert db.execute("SELECT COUNT(*) FROM repair_jobs").fetchone() == (0,)
         assert db.execute("SELECT recovery_code_hash FROM players").fetchone() == (None,)
     code = ReportService(store).create_identity()
     assert ReportService(ReportStore(path)).list_reports(code) == []

@@ -2,7 +2,7 @@
 
 An AI-assisted game repair system that lets players report gameplay bugs, try candidate fixes, and submit verified repairs for developer review without writing or modifying code.
 
-**Status: Local bug reporting and a developer CLI inbox are available.** Players can submit a report in the Streamlit game and restore their report history with a private recovery code. Developers can inspect reports and frozen diagnostics using a separate private key. The demo still includes the three known bug groups so players have something to report. Automated investigation, playable previews, and developer approval/rejection are planned.
+**Status — local reporting, a developer inbox, and simulated investigations.** Players can submit a report in Streamlit and restore their history with a private recovery code. The local worker can detect reversed hints in new reports, and developers can inspect frozen diagnostics with a separate private key. AI repair, playable previews, and developer review are planned.
 
 ## The Idea
 
@@ -80,4 +80,6 @@ Use **Report a bug** below the game. Save the private recovery code to open your
 
 Milestone 2 also includes runnable demonstrations for [diagnostic snapshots](docs/diagnostic-snapshots.md), [report storage](docs/report-storage.md), and [private recovery codes](docs/report-recovery.md).
 
-For developer access, run `python -m scripts.developer_inbox init` once, save the generated key, then use `python -m scripts.developer_inbox list` or `python -m scripts.developer_inbox show REPORT_ID`. See the [developer inbox setup and manual checkpoint](docs/developer-inbox.md) and [repair architecture with UML diagrams](docs/repair-architecture.md). The inbox is read-only; automatic investigation comes next.
+For developer access, run `python -m scripts.developer_inbox init` once, save the generated key, then use `python -m scripts.developer_inbox list` or `python -m scripts.developer_inbox show REPORT_ID`. See the [developer inbox guide](docs/developer-inbox.md).
+
+Run `python -m scripts.repair_worker` in a separate terminal to process queued investigations. Select **Refresh reports** in **My reports** to check the results. See the [worker setup and manual checkpoint](docs/repair-worker.md) and [repair architecture with UML diagrams](docs/repair-architecture.md).

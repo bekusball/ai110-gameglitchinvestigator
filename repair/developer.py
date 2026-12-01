@@ -21,7 +21,7 @@ from repair import storage
 DEFAULT_CREDENTIAL_PATH = Path(__file__).resolve().parents[1] / ".local" / "developer-key.json"
 _KEY_PATTERN = re.compile(r"ggi_dev_[0-9a-f]{64}")
 _HASH_PATTERN = re.compile(r"[0-9a-f]{64}")
-_SUMMARY_COLUMNS = "id, created_at, description, expected_behavior, status"
+_SUMMARY_COLUMNS = "r.id, r.created_at, r.description, r.expected_behavior, r.status"
 
 
 class DeveloperCredentialError(RuntimeError):
@@ -104,9 +104,10 @@ class DeveloperReportService:
             db = sqlite3.connect(uri, uri=True, timeout=2.0)
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
-            if db.execute("PRAGMA user_version").fetchone()[0] != storage.DATABASE_VERSION:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (2, storage.DATABASE_VERSION):
                 raise storage.SchemaVersionError("Unsupported report database schema; no migration was performed.")
-            yield db
+            yield db, version
         except (sqlite3.Error, OSError):
             raise storage.StorageError("Report storage is unavailable; try again in a moment.") from None
         finally:
@@ -114,18 +115,20 @@ class DeveloperReportService:
                 db.close()
 
     def list_reports(self, key: str | None) -> list[dict[str, Any]]:
-        with self._connection(key) as db:
+        with self._connection(key) as (db, version):
+            columns, tables = _report_selection(version)
             rows = db.execute(
-                f"SELECT {_SUMMARY_COLUMNS} FROM reports ORDER BY created_at DESC, id DESC"
+                f"SELECT {columns} FROM {tables} ORDER BY r.created_at DESC, r.id DESC"
             ).fetchall()
         return [dict(row) for row in rows]
 
     def get_report(self, key: str | None, report_id: str) -> dict[str, Any] | None:
-        with self._connection(key) as db:
+        with self._connection(key) as (db, version):
             if not isinstance(report_id, str) or not report_id.strip() or len(report_id) > 128:
                 raise ValueError("Report unavailable.")
+            columns, tables = _report_selection(version)
             row = db.execute(
-                f"SELECT {_SUMMARY_COLUMNS}, snapshot_json FROM reports WHERE id = ?",
+                f"SELECT {columns}, r.snapshot_json FROM {tables} WHERE r.id = ?",
                 (report_id.strip(),),
             ).fetchone()
         if row is None:
@@ -138,3 +141,9 @@ class DeveloperReportService:
         except (ValueError, TypeError):
             raise storage.StorageError("Report storage contains unreadable diagnostic data.") from None
         return result
+
+
+def _report_selection(version: int) -> tuple[str, str]:
+    if version == 2:
+        return f"{_SUMMARY_COLUMNS}, {storage.LEGACY_PROGRESS_COLUMNS}", "reports AS r"
+    return f"{_SUMMARY_COLUMNS}, {storage.REPORT_PROGRESS_COLUMNS}", f"reports AS r {storage.REPORT_PROGRESS_JOIN}"

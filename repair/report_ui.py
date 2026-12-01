@@ -5,8 +5,30 @@ from uuid import uuid4
 import streamlit as st
 
 from repair.diagnostics import capture_snapshot
+from repair.queue_log import configure_queue_logging
 from repair.reporting import InvalidRecoveryCodeError, ReportService
 from repair.storage import ReportStore, StorageError, SubmissionConflictError
+
+
+_INVESTIGATION_LABELS = {
+    "not_queued": "Not queued",
+    "queued": "Queued",
+    "investigating": "Investigating",
+    "simulated_complete": "Simulation complete",
+    "unsupported": "Unsupported",
+    "failed": "Failed",
+    "attempts_exhausted": "Attempts exhausted",
+}
+_INVESTIGATION_EXPLANATIONS = {
+    "not_queued": "This report was saved before the investigation queue was available.",
+    "simulation_only": "The demo found a reversed hint in the saved gameplay. No fix was generated.",
+    "no_matching_hint": "The demo only supports reports with a reversed hint in the saved gameplay.",
+    "setup_failed": "The worker could not start the investigation after retrying.",
+    "setup_expired": "The worker did not start the investigation before its claim expired.",
+    "generation_error": "The simulation encountered an error during generation.",
+    "failed_checks": "The simulated checks failed.",
+    "outcome_unknown": "The worker did not record the attempt's outcome before its claim expired.",
+}
 
 
 def _create_identity() -> None:
@@ -37,6 +59,7 @@ def _report_form(draft, code: str) -> None:
     if not submitted:
         return
 
+    configure_queue_logging()
     try:
         report = ReportService(ReportStore()).submit_report(
             code, submission_id=submission_id, description=description,
@@ -69,6 +92,11 @@ def _history(code: str | None, *, draft_open: bool) -> None:
         st.caption("Use your recovery code to see reports from an earlier session.")
         return
 
+    if code is not None:
+        # A normal Streamlit rerun reloads the history below. Avoid interrupting
+        # text that has yet to be submitted from the report form.
+        st.button("Refresh reports", disabled=draft_open)
+
     try:
         service = ReportService(ReportStore())
         if restored_code is not None:
@@ -99,7 +127,12 @@ def _history(code: str | None, *, draft_open: bool) -> None:
     if not reports:
         st.caption("Your submitted reports will appear here.")
     for report in reports:
-        with st.expander(f"{report['status'].capitalize()} · {report['created_at']}"):
+        progress = report["investigation_status"]
+        status = _INVESTIGATION_LABELS.get(progress or "", "Received")
+        with st.expander(f"{status} · {report['created_at']}"):
+            explanation = _INVESTIGATION_EXPLANATIONS.get(report["investigation_reason"] or progress or "")
+            if explanation:
+                st.caption(explanation)
             st.text(report["description"])
             if report["expected_behavior"]:
                 st.caption("Expected behavior")
@@ -140,5 +173,4 @@ def render_reporting(state, events) -> None:
     report_id = st.session_state.get("report_confirmation")
     if report_id is not None:
         st.success(f"Report {report_id} · Received")
-        st.caption("Automated investigation is not available yet.")
     _history(code, draft_open=draft is not None)

@@ -9,6 +9,8 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from repair import storage
+from repair.jobs import RepairQueue
+from repair.worker import process_one
 
 
 APP = str(Path(__file__).resolve().parents[1] / "app.py")
@@ -54,7 +56,7 @@ def recover(app, code):
     field.set_value(code)
     click(app, "Restore report history")
 
-
+  
 def saved_reports(database):
     assert database.is_file()
     with closing(sqlite3.connect(database)) as db:
@@ -88,7 +90,8 @@ def test_opening_form_freezes_game_and_events_even_if_play_continues(database):
     assert report["description"] == "Hint was reversed."
     assert report["expected_behavior"] == "Tell me to guess lower."
     assert any("Received" in item.value and report["id"] in item.value for item in app.success)
-    assert any("Automated investigation is not available yet" in item.value for item in app.caption)
+    assert any(item.label.startswith("Queued") for item in app.expander)
+    find(app.button, "Refresh reports")
 
 
 @pytest.mark.parametrize("result", ["won", "lost"])
@@ -202,3 +205,29 @@ def test_fresh_session_recovers_its_own_history_without_showing_diagnostics(data
     reports = saved_reports(database)
     assert len(reports) == 3
     assert len({row["owner_id"] for row in reports if row["description"] != "My score increased unexpectedly."}) == 1
+
+
+def test_refresh_reports_shows_worker_outcome_without_changing_round(database):
+    app = start_game()
+    guess(app, 90)
+    click(app, "Report a bug")
+    describe(app, "The hint was backwards.")
+    click(app, "Submit report")
+    assert any(item.label.startswith("Queued") for item in app.expander)
+    round_before = deepcopy(app.session_state["game"])
+
+    assert process_one(RepairQueue(storage.ReportStore(database)))
+    click(app, "Refresh reports")
+    assert any(item.label.startswith("Simulation complete") for item in app.expander)
+    assert any("No fix was generated" in item.value for item in app.caption)
+    assert app.session_state["game"] == round_before
+
+    another_player = start_game()
+    click(another_player, "Report a bug")
+    describe(another_player, "A problem without hint evidence.")
+    click(another_player, "Submit report")
+    assert process_one(RepairQueue(storage.ReportStore(database)))
+    click(another_player, "Refresh reports")
+    assert any(item.label.startswith("Unsupported") for item in another_player.expander)
+    assert not any(item.label.startswith("Simulation complete") for item in another_player.expander)
+    assert all(item.value != "The hint was backwards." for item in another_player.text)

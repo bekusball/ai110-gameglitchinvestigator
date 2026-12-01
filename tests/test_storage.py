@@ -57,7 +57,7 @@ def test_player_and_report_survive_reopening_database(tmp_path):
     assert player["id"] == owner_id
     assert reopened.get_report(owner_id, report["id"]) == report
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def test_identical_retry_returns_original_id_and_timestamp(tmp_path):
@@ -183,6 +183,8 @@ def test_two_connections_submit_same_request_only_once(tmp_path):
         second = pool.submit(send, other)
         assert first.result(timeout=10) == second.result(timeout=10)
     assert len(store.list_reports(owner_id)) == 1
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT COUNT(*) FROM repair_jobs").fetchone()[0] == 1
 
 
 def test_database_enforces_submission_uniqueness(tmp_path):
@@ -226,8 +228,11 @@ def test_submission_never_reports_success_with_a_missing_saved_row(tmp_path):
     first = submit(store, owner_id)
     with sqlite3.connect(path) as db:
         # Simulate an unexpected database side effect after an insert.
-        db.execute("""CREATE TRIGGER discard_reports AFTER INSERT ON reports
-                      BEGIN DELETE FROM reports; END""")
+        db.execute("""CREATE TRIGGER discard_report AFTER INSERT ON reports
+                      BEGIN
+                          UPDATE reports SET description = 'Unexpected change' WHERE id != NEW.id;
+                          DELETE FROM reports WHERE id = NEW.id;
+                      END""")
     with pytest.raises(StorageError, match="missing"):
         submit(store, owner_id, submission_id="submission-two")
     # The failed write must roll back the side effect as well as the new report.
@@ -235,7 +240,7 @@ def test_submission_never_reports_success_with_a_missing_saved_row(tmp_path):
     assert len(store.list_reports(owner_id)) == 1
 
 
-@pytest.mark.parametrize("version", [0, 3, 99])
+@pytest.mark.parametrize("version", [0, 4, 99])
 def test_unrecognized_database_is_not_reset(tmp_path, version):
     path = tmp_path / "existing.sqlite3"
     with sqlite3.connect(path) as db:
