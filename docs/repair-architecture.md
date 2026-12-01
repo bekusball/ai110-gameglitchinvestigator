@@ -8,15 +8,16 @@ Markdown viewers, including GitHub. Keep them updated when those boundaries chan
 
 Streamlit and the player CLI use `ReportService`, which resolves ownership from
 private recovery codes. `ReportStore` owns report writes and schema initialization.
-Reports and frozen diagnostics live in local SQLite. Schema v3 adds the job and
-attempt tables. Initialization migrates v1 or v2 in one transaction and leaves
-legacy reports without jobs.
+Reports and frozen diagnostics live in local SQLite. Schema v7 stores jobs,
+attempts, validated candidate links, previews, feedback, and decisions.
+Initialization upgrades earlier schemas in one transaction and leaves legacy
+reports without jobs.
 
-The developer CLI uses `DeveloperReportService` for authenticated, read-only
-cross-player access. It never constructs the writable `ReportStore`. Its separate
+The developer CLI uses `DeveloperReportService` for authenticated cross-player
+reads and explicit review writes. Its separate
 credential file holds a SHA-256 hash of a randomly generated 256-bit developer key.
 Authentication happens on every request, before opening SQLite. The inbox reads
-both v2 and v3 and includes investigation status with each report. The local account
+v2 through v7 and includes investigation status with each report. The local account
 and filesystem are trusted; direct file access is outside this authentication boundary.
 
 ```mermaid
@@ -283,6 +284,40 @@ sequenceDiagram
 
 See the [local preview guide](candidate-preview.md) for setup and the manual
 checkpoint.
+
+## Submission MVP
+
+The live worker renews its lease while the host prepares, generates, and
+validates a repair. A successful attempt links to the saved investigation and
+candidate digest. The worker starts a requested preview only after the
+original game authenticates its owner and records the request. The gateway
+applies a runtime limit independently of the worker.
+
+```mermaid
+sequenceDiagram
+    actor Player
+    participant App as My reports
+    participant Data as Local SQLite and evidence
+    participant Worker as Live worker
+    participant Preview as Private Docker preview
+    participant Review as Developer CLI
+    Player->>App: Submit a gameplay or UI report
+    App->>Data: Save report, frozen snapshot, and job
+    Worker->>Data: Claim and renew lease
+    Worker->>Worker: Use the report text and validate a report-specific repair
+    Worker->>Data: Publish exact validated candidate
+    Player->>App: Start preview
+    App->>Data: Check owner and request preview
+    Worker->>Preview: Verify digest and start gateway
+    Worker->>Data: Publish temporary credentials after health check
+    Player->>Preview: Sign in and play
+    Player->>App: Save feedback
+    App->>Data: Bind feedback to exact preview and candidate
+    Worker->>Preview: Close preview
+    Review->>Data: Authenticate, inspect evidence, and record decision
+```
+
+See the [submission walkthrough](mvp-demo.md) for the live and repeatable checks.
 
 ## Commit boundaries
 

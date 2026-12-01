@@ -20,8 +20,11 @@ both copies and their test inputs. The exact candidate can match that record
 only with the same revision, image ID, and file contents.
 
 This records what the configured tests observed inside the sandbox. The
-reporter and candidate run in the same test process. Independent attestation,
-worker integration, and preview deployment are future work.
+reporter and candidate run in the same test process. The live worker uses
+the stable suite and a report-specific regression for new repairs. It
+records the validated digest for the report preview. Existing hint repair
+evidence retains the original six checks.
+[Local workflow](mvp-demo.md)
 
 ## Manual checkpoint
 

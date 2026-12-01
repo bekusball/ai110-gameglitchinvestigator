@@ -14,9 +14,9 @@ Document at least 3 bugs you found. Add rows as needed.
 
 | Input | Expected Behavior | Actual Behavior | Console Output / Error |
 |-------|-------------------|-----------------|------------------------|
-| | | | |
-| | | | |
-| | | | |
+| Secret 50, guess 90 with hints enabled | The game says Go LOWER | The game says Go HIGHER | No console error |
+| Fresh Normal round, secret 50, first guess 90 | The score drops from 0 to −5 | The score rises to +5 | No console error |
+| Normal round, seven wrong guesses | One of eight guesses remains | The round ends while the banner says one attempt remains | No console error |
 
 ---
 

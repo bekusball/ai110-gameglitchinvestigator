@@ -1,7 +1,8 @@
 # Developer CLI Inbox
 
 The local developer inbox provides read-only access to all player reports,
-their investigation progress, and their frozen diagnostic snapshots.
+their investigation progress, and their frozen diagnostic snapshots. It also
+records decisions about player-confirmed repairs.
 
 ## Set up a private developer key
 
@@ -47,14 +48,29 @@ The `status` field records receipt as `received`. `investigation_status` and
 `investigation_reason` record the worker's progress and outcome. Reports saved
 before the migration show `not_queued`. See the [worker guide](repair-worker.md).
 
-The inbox opens `.local/reports.sqlite3` in SQLite read-only mode, supports
-schemas v2 and v3, and closes each connection after its request. Reporting and
-worker startup handle initialization and migration.
+The read commands open `.local/reports.sqlite3` in SQLite read-only mode.
+The inbox supports schemas v2 through v7. Reporting and worker startup handle
+initialization and migration.
 
 Success returns exit code 0, input/authentication/storage failures return 1,
 command syntax errors return 2, and cancellation at the key prompt returns 130.
 Errors go to stderr; successful report JSON goes to stdout. Report output can
 contain private player text and diagnostics, so share it deliberately.
+
+## Review a confirmed repair
+
+For a validated report, `show` includes the exact candidate digest, diff,
+and validation results. Once the owner records **Resolved**, use one of
+these commands.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.developer_inbox approve YOUR_REPORT_ID
+.\.venv\Scripts\python.exe -m scripts.developer_inbox reject YOUR_REPORT_ID
+```
+
+The CLI checks the saved validation and the live game source before recording
+a decision. Repeating the same decision returns its original timestamp.
+Approval saves a review record for that digest. [Submission walkthrough](mvp-demo.md)
 
 ## Recover a lost developer key
 

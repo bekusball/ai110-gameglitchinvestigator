@@ -1,9 +1,12 @@
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 
 import pytest
 
 from repair.developer import DeveloperReportService, InvalidDeveloperKeyError, ReviewError, initialize_developer_key
 from repair.jobs import RepairQueue
+from repair.previews import load_validated_artifact
 from repair.reporting import ReportService
 from repair.storage import ReportStore
 from repair.verification import VerificationStore
@@ -18,8 +21,6 @@ def test_developer_can_review_and_decide_for_confirmed_legacy_candidate(verified
     report_id = service.submit_report(
         player, submission_id="legacy", description="Hint points the wrong way", snapshot=snapshot(),
     )["id"]
-    from repair.previews import load_validated_artifact
-
     artifact = load_validated_artifact(RUN_ID, local_root=verified_records)
     queue = RepairQueue(store)
     claim = queue.claim_next()
@@ -47,3 +48,13 @@ def test_developer_can_review_and_decide_for_confirmed_legacy_candidate(verified
     assert inbox.record_decision(key, report_id, "approved") == approved
     with pytest.raises(ReviewError, match="different decision"):
         inbox.record_decision(key, report_id, "rejected")
+
+    # Simulate reopening the previous MVP's v6 database, which has the
+    # same review tables but predates the player's AI submission notice.
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("ALTER TABLE reports DROP COLUMN ai_notice_version")
+        db.execute("PRAGMA user_version = 6")
+    upgraded = ReportStore(store.path)
+    with upgraded._connection(read_only=True) as db:
+        assert db.execute("SELECT ai_notice_version FROM reports WHERE id = ?", (report_id,)).fetchone()[0] == 0
+    assert inbox.record_decision(key, report_id, "approved") == approved

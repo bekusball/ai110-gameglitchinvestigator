@@ -23,11 +23,19 @@ while idle. Press Ctrl+C to stop it. Use `--once` to recover expired claims,
 handle at most one eligible job, and exit. An empty pass exits successfully.
 Use `--database PATH` with a separate local database for worker tests.
 
-The first reporting or worker session upgrades SQLite to schema v3. Older reports
+The first reporting or worker session upgrades SQLite to schema v7. Older reports
 stay in history as **Not queued**. Each new job defaults to two generation attempts.
 To change the limit, set `GGI_MAX_REPAIR_ATTEMPTS` to an integer from 1 through 10
 in the app's PowerShell terminal before launching Streamlit. Each report keeps
 the limit that applied when it was submitted.
+
+Use `--live` to enable paid investigations and owner-requested previews.
+Live investigations use the written report, selected diagnostics, and pinned
+game source. Reports submitted before the OpenAI notice stay local.
+The live worker renews its 30-second lease every 10 seconds during an
+investigation and commits the dispatch before contacting the provider.
+One preview can be open at a time. The worker resumes queued investigations
+after the preview closes. [Live setup and walkthrough](mvp-demo.md)
 
 ## Follow a job in the logs
 
@@ -63,6 +71,7 @@ available once you close or submit an open draft.
 | Queued | A worker can pick up the report when it is ready. |
 | Investigating | A worker has claimed the job. |
 | Simulation complete | The worker found a reversed hint in the frozen gameplay. This is a demo result. |
+| Validated | The exact candidate passed validation and can be played from My reports. |
 | Unsupported | The frozen gameplay did not contain a recognized reversed hint. |
 | Failed | The worker exhausted its retries before starting generation. |
 | Attempts exhausted | The worker used the job's generation budget without a successful result. |

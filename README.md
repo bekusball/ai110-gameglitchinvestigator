@@ -2,7 +2,7 @@
 
 An AI-assisted game repair system that lets players report gameplay bugs, try candidate fixes, and submit verified repairs for developer review without writing or modifying code.
 
-**Status — local reporting, a developer inbox, and a playable repair demo.** Players can save bug reports and recover their history with a private code. Developers can inspect frozen diagnostics and run a standalone AI investigation for reversed hints. A validated demo fix can be played through a password-protected localhost preview.
+**Status — local MVP for report-driven game repair.** Describe a gameplay or UI problem, try a validated candidate from **My reports**, and record a developer decision in the CLI. [Submission walkthrough](docs/mvp-demo.md)
 
 ## The Idea
 
@@ -15,18 +15,18 @@ If automated checks pass, the player receives a temporary private preview to try
 - **Players:** Report problems and verify candidate fixes through the game interface, without managing code.
 - **Developers:** Review proposed repairs and supporting evidence, then approve or reject them while retaining control over integration and releases.
 
-## Planned Workflow
+## Local MVP Workflow
 
 1. **Report:** The player describes the bug in an accessible in-game form. Relevant diagnostic context is captured automatically, excluding sensitive information.
-2. **Investigate:** AI examines the report, game state, and authorized source code to identify a probable cause.
+2. **Investigate:** The live worker sends the player's description, expected behavior, selected gameplay observations, and pinned game source to OpenAI. The report form explains this before submission.
 3. **Test and repair:** AI creates a regression test, implements a candidate patch, and runs regression and existing automated tests. If it cannot produce a validated candidate, the system explains why.
-4. **Preview:** A passing candidate is deployed in isolation to an access-controlled, temporary playable URL.
-5. **Verify:** The player marks the issue as resolved or provides feedback. Unresolved reports can receive another repair attempt within a fixed limit.
-6. **Review:** Confirmed candidates appear in an authenticated developer dashboard with the report, code diff, test results, preview, and player feedback. The developer approves or rejects the repair.
+4. **Preview:** The player starts a password-protected, temporary preview from **My reports**.
+5. **Verify:** The player records **Resolved** or **Still broken** against the candidate they played.
+6. **Review:** The developer inspects the diff, test outcomes, and feedback in the authenticated CLI, then records approval or rejection for a player-confirmed fix.
 
 ## MVP Scope and Boundaries
 
-- Support one source-integrated game, focused on gameplay logic and state-management bugs.
+- Support gameplay and UI changes in this number-guessing game when the requested behavior can be tested.
 - Keep candidate changes separate from the live game throughout the repair process.
 - Limit automated repair attempts per report.
 - Isolate candidate execution and preview deployments.
@@ -82,7 +82,7 @@ Milestone 2 also includes runnable demonstrations for [diagnostic snapshots](doc
 
 For developer access, run `python -m scripts.developer_inbox init` once, save the generated key, then use `python -m scripts.developer_inbox list` or `python -m scripts.developer_inbox show REPORT_ID`. See the [developer inbox guide](docs/developer-inbox.md).
 
-Run `python -m scripts.repair_worker` in a separate terminal to process queued investigations. Select **Refresh reports** in **My reports** to check the results. See the [worker setup and manual checkpoint](docs/repair-worker.md) and [repair architecture with UML diagrams](docs/repair-architecture.md).
+Run `python -m scripts.repair_worker --live` in a separate terminal with the Docker images and API key configured. Select **Refresh reports** in **My reports** to check progress. The worker also supports the original simulation mode. [Live setup](docs/mvp-demo.md) · [Worker guide](docs/repair-worker.md) · [Architecture](docs/repair-architecture.md)
 
 Run `python -m scripts.demo_candidate_workspace` to inspect a sample reversed-hint fix against the pinned source. See the [workspace guide and manual checkpoint](docs/candidate-workspaces.md).
 

@@ -4,7 +4,9 @@ This page documents the original step 04 SQLite schema. The internal storage
 implementation is in [repair/storage.py](../repair/storage.py). Step 05 adds the
 hash column and upgrades existing databases as described in [Player Report
 Recovery](report-recovery.md). Step 07 adds the [investigation queue](repair-worker.md)
-in SQLite v3.
+in SQLite v3. SQLite v6 also stores the validated artifact link, preview and
+feedback state, and developer decisions. SQLite v7 records the AI submission
+notice for new reports. [Local MVP](mvp-demo.md)
 
 ## Stored Data and Behavior
 
