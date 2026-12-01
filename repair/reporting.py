@@ -7,6 +7,7 @@ from typing import Any
 
 from repair.diagnostics import MAX_EVENTS
 from repair.storage import ReportStore
+from repair.verification import VerificationStore
 
 
 _RECOVERY_CODE = re.compile(r"ggi_[0-9a-f]{64}")
@@ -79,3 +80,15 @@ class ReportService:
         owner_id = self._owner_id(recovery_code)
         report = self._store.get_report(owner_id, report_id)
         return _summary(report) if report is not None else None
+
+    def preview_state(self, recovery_code: str | None, report_id: str) -> dict | None:
+        return VerificationStore(self._store).player_state(self._owner_id(recovery_code), report_id)
+
+    def start_preview(self, recovery_code: str | None, report_id: str) -> None:
+        VerificationStore(self._store).start(self._owner_id(recovery_code), report_id)
+
+    def stop_preview(self, recovery_code: str | None, report_id: str, preview_id: str) -> None:
+        VerificationStore(self._store).stop(self._owner_id(recovery_code), report_id, preview_id)
+
+    def save_feedback(self, recovery_code: str | None, report_id: str, preview_id: str, verdict: str) -> None:
+        VerificationStore(self._store).save_feedback(self._owner_id(recovery_code), report_id, preview_id, verdict)

@@ -178,7 +178,7 @@ def test_removes_only_its_resources_on_failure_or_cancellation(verified_records,
     ]
 
 
-def _request(path, *, auth=None, host=None, origin=None, fetch_site=None):
+def _request(path, *, auth=None, host=None, origin=None, fetch_site=None, user_navigation=False):
     headers = {"Host": host or f"localhost:{previews.PREVIEW_PORT}"}
     if auth:
         headers["Authorization"] = auth
@@ -186,6 +186,8 @@ def _request(path, *, auth=None, host=None, origin=None, fetch_site=None):
         headers["Origin"] = origin
     if fetch_site:
         headers["Sec-Fetch-Site"] = fetch_site
+    if user_navigation:
+        headers.update({"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-User": "?1"})
     connection = HTTPConnection("127.0.0.1", previews.PREVIEW_PORT, timeout=3)
     try:
         connection.request("GET", path, headers=headers)
@@ -235,6 +237,9 @@ def test_docker_preview_auth_isolation_and_cleanup(verified_records, monkeypatch
             assert _request("/", auth=auth, host="unexpected.example")[0] == 421
             assert _request("/", auth=auth, origin="http://unexpected.example")[0] == 403
             assert _request("/", auth=auth, fetch_site="same-site")[0] == 403
+            assert _request("/", fetch_site="cross-site", user_navigation=True)[0] == 401
+            assert _request("/", auth=auth, fetch_site="cross-site", user_navigation=True)[0] == 200
+            assert _request(path, auth=auth, fetch_site="cross-site", user_navigation=True)[0] == 403
             stream = f"ws://localhost:{previews.PREVIEW_PORT}/_stcore/stream"
             for headers, origin, rejected_status in (
                 ({}, session.url, 401),

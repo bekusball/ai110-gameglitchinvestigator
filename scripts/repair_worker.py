@@ -1,4 +1,4 @@
-"""Process the local queue, with report-driven AI repairs enabled by --live."""
+"""Process the local repair queue, with paid AI investigations enabled by --live."""
 
 import argparse
 import os
@@ -8,8 +8,10 @@ from time import sleep
 
 from repair.ai_provider import OpenAIGameProvider, ProviderError
 from repair.jobs import RepairQueue
+from repair.preview_worker import process_preview, reconcile_previews, worker_lock
 from repair.queue_log import configure_queue_logging
 from repair.storage import ReportStore, StorageBusyError, StorageError
+from repair.verification import VerificationStore
 from repair.worker import process_one
 
 
@@ -26,30 +28,37 @@ def main(argv: list[str] | None = None) -> int:
     configure_queue_logging()
 
     try:
-        def live_provider():
-            return OpenAIGameProvider(os.environ.get("OPENAI_API_KEY", ""))
-
+        provider_factory = None
         if args.live:
-            live_provider().check_configuration()
-        queue = RepairQueue(ReportStore(args.database))
-        if not args.once:
-            mode = "live" if args.live else "simulated"
-            print(f"Repair worker polling for {mode} investigations. Press Ctrl+C to stop.", flush=True)
-        while True:
-            try:
-                claimed = process_one(queue, show_payloads=args.show_payloads,
-                                      provider_factory=live_provider if args.live else None)
-            except StorageBusyError:
+            def provider_factory():
+                return OpenAIGameProvider(os.environ.get("OPENAI_API_KEY", ""))
+
+            provider_factory().check_configuration()
+        with worker_lock():
+            reports = ReportStore(args.database)
+            queue = RepairQueue(reports)
+            verification = VerificationStore(reports)
+            if not args.once:
+                mode = "live" if args.live else "simulated"
+                print(f"Repair worker polling for {mode} investigations. Press Ctrl+C to stop.", flush=True)
+            while True:
+                try:
+                    if args.live and not args.once:
+                        reconcile_previews(verification)
+                        if process_preview(verification):
+                            continue
+                    claimed = process_one(queue, show_payloads=args.show_payloads, provider_factory=provider_factory)
+                except StorageBusyError:
+                    if args.once:
+                        raise
+                    sleep(_POLL_SECONDS)
+                    continue
                 if args.once:
-                    raise
-                sleep(_POLL_SECONDS)
-                continue
-            if args.once:
-                print("Handled one investigation claim." if claimed else "No investigation job is ready.")
-                return 0
-            if not claimed:
-                sleep(_POLL_SECONDS)
-    except (StorageError, ProviderError) as error:
+                    print("Handled one investigation claim." if claimed else "No investigation job is ready.")
+                    return 0
+                if not claimed:
+                    sleep(_POLL_SECONDS)
+    except (OSError, StorageError, ProviderError) as error:
         print(str(error), file=sys.stderr)
         return 1
     except KeyboardInterrupt:

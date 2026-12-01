@@ -5,9 +5,11 @@ from uuid import uuid4
 import streamlit as st
 
 from repair.diagnostics import capture_snapshot
+from repair.previews import PREVIEW_URL, PREVIEW_USER
 from repair.queue_log import configure_queue_logging
 from repair.reporting import InvalidRecoveryCodeError, ReportService
 from repair.storage import AI_NOTICE_VERSION, ReportStore, StorageError, SubmissionConflictError
+from repair.verification import VerificationError
 
 
 _INVESTIGATION_LABELS = {
@@ -85,6 +87,59 @@ def _report_form(draft, code: str) -> None:
         st.rerun()
 
 
+def _verify_candidate(service: ReportService, code: str | None, report_id: str) -> None:
+    try:
+        preview = service.preview_state(code, report_id)
+        if preview is None:
+            return
+        verdict = preview["verdict"]
+        if verdict is not None:
+            st.success("Feedback saved: Resolved" if verdict == "resolved" else "Feedback saved: Still broken")
+            return
+        status = preview["status"]
+        preview_id = preview["id"]
+        if preview["password"]:
+            st.link_button("Open private preview", PREVIEW_URL)
+            st.caption(f"Username {PREVIEW_USER}. Copy the password below.")
+            st.code(preview["password"], language=None)
+        elif status in ("queued", "starting", "ready", "stopping"):
+            messages = {
+                "queued": "Preview requested. Refresh reports when the live worker picks it up.",
+                "starting": "The preview is starting. Refresh reports to see when it is ready.",
+                "ready": "The preview has expired. Refresh reports after it closes.",
+                "stopping": "The preview is closing.",
+            }
+            st.caption(messages[status])
+        elif status == "failed":
+            st.caption("Could not start or keep the preview open. Check the worker terminal and try again.")
+        elif status == "expired":
+            st.caption("The preview expired.")
+
+        if status in ("queued", "starting", "ready"):
+            if st.button("Stop preview", key=f"stop_preview_{report_id}"):
+                service.stop_preview(code, report_id, preview_id)
+                st.rerun()
+        elif status != "stopping" and st.button("Start preview", key=f"start_preview_{report_id}"):
+            service.start_preview(code, report_id)
+            st.rerun()
+        if preview["ready_at"] is not None:
+            st.caption("After playing the fix, record what happened here.")
+            with st.form(f"verify_candidate_{report_id}"):
+                verdict = st.radio("Did this fix the bug?", ("Resolved", "Still broken"), index=None)
+                if st.form_submit_button("Save feedback"):
+                    if verdict is None:
+                        st.error("Choose an outcome before saving feedback.")
+                    else:
+                        service.save_feedback(
+                            code, report_id, preview_id, "resolved" if verdict == "Resolved" else "still_broken",
+                        )
+                        st.rerun()
+    except VerificationError as error:
+        st.error(str(error))
+    except (InvalidRecoveryCodeError, StorageError):
+        st.error("Could not access this report's preview or feedback. Refresh reports to try again.")
+
+
 def _history(code: str | None, *, draft_open: bool) -> None:
     st.subheader("My reports")
     restored_code = None
@@ -144,6 +199,8 @@ def _history(code: str | None, *, draft_open: bool) -> None:
                 st.caption("Expected behavior")
                 st.text(report["expected_behavior"])
             st.caption(f"Report ID {report['id']}")
+            if progress == "validated" and not draft_open:
+                _verify_candidate(service, code, report["id"])
 
 
 def render_reporting(state, events) -> None:

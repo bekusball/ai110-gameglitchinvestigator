@@ -11,10 +11,11 @@ import os
 from pathlib import Path
 import re
 from secrets import token_urlsafe
+from shutil import rmtree
 import socket
 import stat
-from tempfile import TemporaryDirectory
-from time import monotonic, sleep
+from tempfile import TemporaryDirectory, gettempdir
+from time import monotonic, sleep, time
 from uuid import uuid4
 
 from repair.ai_provider import ProposalError, _unique_object, parse_proposal
@@ -59,13 +60,15 @@ class PreviewSession:
     username: str
     password: str = field(repr=False)
 
+    def healthy(self) -> bool:
+        return _authenticated_health(_authorization(self.password))
+
     def wait(self) -> None:
         """Keep the foreground session open until interruption or repeated health failures."""
-        authorization = _authorization(self.password)
         failures = 0
         while failures < 3:
             sleep(5)
-            failures = 0 if _authenticated_health(authorization) else failures + 1
+            failures = 0 if self.healthy() else failures + 1
         raise PreviewError("The game stopped responding. The preview has closed.")
 
 
@@ -171,7 +174,16 @@ http://:8080 {{
             not header Origin {PREVIEW_URL}
         }}
         respond @wrongOrigin 403
-        @crossSite header_regexp Sec-Fetch-Site ^(cross-site|same-site)$
+        @crossSite {{
+            header_regexp Sec-Fetch-Site ^(cross-site|same-site)$
+            not {{
+                method GET
+                path /
+                header Sec-Fetch-Mode navigate
+                header Sec-Fetch-Dest document
+                header Sec-Fetch-User ?1
+            }}
+        }}
         respond @crossSite 403
         header {{
             Referrer-Policy no-referrer
@@ -265,27 +277,36 @@ def _wait_until_healthy(password: str) -> None:
 @contextmanager
 def open_candidate_preview(
     run_id: str, *, local_root: Path = DEFAULT_LOCAL_ROOT, gateway_image: str | None = None,
+    session_id: str | None = None, expected_digest: str | None = None, expires_at: float | None = None,
 ) -> Iterator[PreviewSession]:
     """Open one validated preview until the foreground caller exits."""
     artifact = load_validated_artifact(run_id, local_root=local_root)
+    if expected_digest is not None and artifact.digest != expected_digest:
+        raise PreviewError("The saved candidate does not match the report's validated digest.")
+    if (session_id is None) != (expires_at is None):
+        raise ValueError("A managed preview needs a session ID and expiry.")
     gateway_image = os.environ.get("GGI_PREVIEW_PROXY_IMAGE_ID", "").strip() if gateway_image is None else gateway_image
     if _IMAGE_ID.fullmatch(gateway_image) is None:
         raise PreviewError("Set GGI_PREVIEW_PROXY_IMAGE_ID to the full local Caddy image ID.")
     try:
         with ExitStack() as resources:
-            options = {"stable_widgets": True} if artifact.general else {}
+            directory = None if session_id is None else _session_directory(session_id)
+            if directory is not None:
+                directory.mkdir(mode=0o700)
+                resources.callback(_remove_session_directory, directory)
             workspace = resources.enter_context(open_candidate_workspace(
-                artifact.files, revision=artifact.revision, **options,
+                artifact.files, revision=artifact.revision, temp_parent=directory,
+                stable_widgets=artifact.general,
             ))
             if workspace_digest(workspace.path) != artifact.digest:
                 raise PreviewError("The rebuilt candidate no longer matches the validated digest.")
             _check_port_available()
-            config = resources.enter_context(TemporaryDirectory(prefix="ggi-preview-"))
+            config = resources.enter_context(TemporaryDirectory(prefix="ggi-preview-", dir=directory))
             client_config = Path(config) / "docker"
             client_config.mkdir()
             docker = _Docker(str(client_config))
             _check_engine(docker, artifact.image_id, gateway_image)
-            prefix = "ggi-preview-" + uuid4().hex
+            prefix = _managed_prefix(session_id) if session_id is not None else "ggi-preview-" + uuid4().hex
             candidate, proxy = f"{prefix}-game", f"{prefix}-gateway"
             back, front = f"{prefix}-back", f"{prefix}-front"
             helper = f"{prefix}-hash"
@@ -322,13 +343,20 @@ def open_candidate_preview(
             )
             docker.call("container", "start", candidate)
             resources.callback(_remove, docker, "container", proxy)
+            entrypoint = ("--entrypoint", "caddy", gateway_image)
+            if expires_at is not None:
+                remaining = int(expires_at - time())
+                if remaining <= 0:
+                    raise PreviewError("The preview expired during startup.")
+                entrypoint = ("--init", "--entrypoint", "/bin/busybox", gateway_image,
+                              "timeout", "-s", "KILL", str(remaining), "caddy")
             docker.call(
                 *_container_args(proxy, front, "128m", "0.5", "32"),
                 "--publish", f"127.0.0.1:{PREVIEW_PORT}:8080", "--sysctl", "net.ipv4.ip_forward=0",
                 "--mount", _readonly_bind(caddyfile, "/etc/caddy/Caddyfile"),
                 "--tmpfs", "/data:rw,nosuid,nodev,noexec,size=1m,mode=1777",
                 "--tmpfs", "/config:rw,nosuid,nodev,noexec,size=1m,mode=1777",
-                "--entrypoint", "caddy", gateway_image, "run", "--config", "/etc/caddy/Caddyfile",
+                *entrypoint, "run", "--config", "/etc/caddy/Caddyfile",
             )
             docker.call("network", "connect", back, proxy)
             docker.call("container", "start", proxy)
@@ -336,3 +364,41 @@ def open_candidate_preview(
             yield PreviewSession(PREVIEW_URL, PREVIEW_USER, password)
     except (OSError, RunnerError, WorkspaceError, ValidationError) as error:
         raise PreviewError(str(error)) from None
+
+
+def _managed_prefix(session_id: str) -> str:
+    if _RUN_ID.fullmatch(session_id) is None:
+        raise PreviewError("Invalid managed preview session ID.")
+    return f"ggi-worker-preview-{session_id}"
+
+
+def _session_directory(session_id: str) -> Path:
+    return Path(gettempdir()).resolve() / _managed_prefix(session_id)
+
+
+def _remove_session_directory(path: Path) -> None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if (not stat.S_ISDIR(info.st_mode) or path.resolve(strict=True) != path
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise PreviewError("Managed preview directory is not a regular directory.")
+    rmtree(path)
+
+
+def cleanup_managed_preview(session_id: str) -> None:
+    """Remove only the names reserved for a recorded worker-owned session."""
+    prefix = _managed_prefix(session_id)
+    errors = []
+    with TemporaryDirectory(prefix="ggi-docker-config-") as config:
+        docker = _Docker(config)
+        for kind, suffix in (("container", "gateway"), ("container", "game"), ("container", "hash"),
+                             ("network", "front"), ("network", "back")):
+            try:
+                _remove(docker, kind, f"{prefix}-{suffix}")
+            except PreviewError as error:
+                errors.append(str(error))
+    if errors:
+        raise PreviewError(" ".join(errors))
+    _remove_session_directory(_session_directory(session_id))
