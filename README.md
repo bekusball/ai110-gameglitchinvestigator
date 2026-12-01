@@ -83,3 +83,5 @@ Milestone 2 also includes runnable demonstrations for [diagnostic snapshots](doc
 For developer access, run `python -m scripts.developer_inbox init` once, save the generated key, then use `python -m scripts.developer_inbox list` or `python -m scripts.developer_inbox show REPORT_ID`. See the [developer inbox guide](docs/developer-inbox.md).
 
 Run `python -m scripts.repair_worker` in a separate terminal to process queued investigations. Select **Refresh reports** in **My reports** to check the results. See the [worker setup and manual checkpoint](docs/repair-worker.md) and [repair architecture with UML diagrams](docs/repair-architecture.md).
+
+Run `python -m scripts.demo_candidate_workspace` to inspect a sample reversed-hint fix against the pinned source. See the [workspace guide and manual checkpoint](docs/candidate-workspaces.md).

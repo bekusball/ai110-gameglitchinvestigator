@@ -1,6 +1,6 @@
 # Repair Architecture and UML
 
-This document tracks the reporting, developer inbox, and worker boundaries.
+This document tracks reporting, the developer inbox, the worker, and candidate source workspaces.
 The Mermaid blocks render as UML-style sequence and state diagrams in compatible
 Markdown viewers, including GitHub. Keep them updated when those boundaries change.
 
@@ -144,12 +144,43 @@ stateDiagram-v2
     end note
 ```
 
+## Implemented — Step 08 candidate source workspaces
+
+A developer-controlled commit identifies the source and trusted tests for an
+attempt. The exporter reads that commit's Git objects into a fresh temporary
+directory and applies validated whole-file edits. The fixed demo prints the
+review diff and removes the copy. The queue still runs its existing simulation.
+
+```mermaid
+sequenceDiagram
+    actor Developer
+    participant Demo as Workspace demo
+    participant Exporter as Workspace exporter
+    participant Git as Pinned Git objects
+    participant Copy as Temporary source copy
+    Developer->>Demo: Run the reversed-hint demo
+    Demo->>Exporter: Open baseline for sample input
+    Exporter->>Git: Read approved files at the pinned commit
+    Exporter->>Copy: Write and yield baseline copy
+    Demo->>Exporter: Close baseline and request candidate with replacement files
+    Exporter->>Copy: Remove baseline copy
+    Exporter->>Git: Read the same pinned tree
+    Exporter->>Copy: Materialize a fresh candidate with validated edits
+    Exporter-->>Demo: Workspace path, revision, and review diff
+    Demo-->>Developer: Show proposed changes
+    Demo->>Exporter: Exit workspace context
+    Exporter->>Copy: Remove candidate copy
+```
+
+The [candidate workspace guide](candidate-workspaces.md) includes the manual
+checkpoint. Step 09 provides the separate boundary for executing candidates.
+
 ## Commit boundaries
 
 1. Developer CLI inbox, its tests, setup guide, and these diagrams.
 2. Existing step 07: durable jobs, worker, fake adapters, and player progress.
-3. Existing steps 08–11: candidate source separation, real execution isolation,
-   trusted validation evidence, and bounded AI integration.
+3. Step 08: pinned source copies, path policy, review diffs, and the demo.
+4. Steps 09–11: restricted execution, validation evidence, and AI integration.
 
 Each implementation step requires red-test evidence, focused and full checks,
 a runnable manual checkpoint, and explicit user confirmation before committing
