@@ -1,75 +1,54 @@
-# Local MVP Walkthrough
+# Run a repair from report to approval
 
-Run this on one Windows computer with Docker Desktop in Linux container mode,
-Docker Engine 28 or later, and an OpenAI API key with access to the model used
-by the project. The original game is on port 8501. The private preview is on
-port 8765 and closes when you stop it or when its 10-minute window ends.
+Use Windows PowerShell, Python 3.12, Docker Desktop in Linux mode with Engine 28 or later, and an OpenAI API key with access to the configured model. Run the commands from the repository root.
 
-## 1. Start the game and live worker
+## 1. Start the game
 
-Open two PowerShell windows in the project folder. In the first window,
-install the development requirements if needed, set the budget to one paid
-attempt per newly submitted report, and start the game. Use a fresh database
-filename for each walkthrough so the worker starts with an empty queue.
-Use that same filename in all three windows.
+Use a fresh database filename for each walkthrough. Set the same filename in every PowerShell window so the app, worker, and developer inbox share the same reports.
 
 ```powershell
+py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 $env:GGI_REPORT_DATABASE = '.local/mvp-demo.sqlite3'
 $env:GGI_MAX_REPAIR_ATTEMPTS = '1'
 .\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
 ```
 
-In the second window, build the runtime image if it is missing and pull
-Caddy if it is missing. Docker must be running before inspecting the images.
+## 2. Start the live worker
+
+In a second PowerShell window, [configure the Docker images](#docker-images) and run the worker. The API key stays in that window.
+
+```powershell
+$env:GGI_REPORT_DATABASE = '.local/mvp-demo.sqlite3'
+$env:OPENAI_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'OpenAI API key' -AsSecureString)).Password
+.\.venv\Scripts\python.exe -m scripts.repair_worker --live
+```
+
+### Docker images
+
+Build the runner and pull the preview gateway the first time. Reuse the cached images on later runs. Set both image IDs in the terminal that runs the worker or the Docker tests.
 
 ```powershell
 docker --context desktop-linux build -t ggi-candidate-runner:step10 sandbox
 docker --context desktop-linux pull caddy:2.11.9-alpine
+$env:GGI_RUNNER_IMAGE_ID = docker --context desktop-linux image inspect --format '{{.Id}}' ggi-candidate-runner:step10
+$env:GGI_PREVIEW_PROXY_IMAGE_ID = docker --context desktop-linux image inspect --format '{{.Id}}' caddy:2.11.9-alpine
 ```
 
-Copy your API key to the clipboard. Paste this block in the second PowerShell
-window and leave the worker running.
+## 3. Report, play, and confirm
 
-```powershell
-& {
-    $env:GGI_REPORT_DATABASE = '.local/mvp-demo.sqlite3'
-    $env:GGI_RUNNER_IMAGE_ID = docker --context desktop-linux image inspect --format '{{.Id}}' ggi-candidate-runner:step10
-    if ($LASTEXITCODE -ne 0) { return }
-    $env:GGI_PREVIEW_PROXY_IMAGE_ID = docker --context desktop-linux image inspect --format '{{.Id}}' caddy:2.11.9-alpine
-    if ($LASTEXITCODE -ne 0) { return }
-    $env:OPENAI_API_KEY = (Get-Clipboard -Raw).Trim()
-    .\.venv\Scripts\python.exe -m scripts.repair_worker --live
-}
-```
+1. Open `http://127.0.0.1:8501`. To reproduce reversed hints, enable **Show hint**, find the secret in **Developer Debug Info**, and make an in-range guess above or below it. Note the wrong direction.
+2. Choose **Report a bug**. Describe what happened and what you expected. The submission notice explains which report details are sent to OpenAI. Save your recovery code and report ID after submitting.
+3. In **My reports**, choose **Refresh reports** until the report shows **Validated**. Choose **Start preview**, then refresh again for the link and password. Sign in with username `preview`. The preview runs at `http://localhost:8765` and expires after 10 minutes.
+4. Try the same behavior in the preview. A guess above its secret should say **LOWER**. A guess below it should say **HIGHER**. Return to the original game and save **Resolved** or **Still broken**. Saving feedback closes the preview.
 
-## 2. Report, play, and confirm
+For a second live case, submit a new report asking for the exact button label **SUBMIT GUESS ??**. Check both the text and emoji in the preview, then use the button to make a guess.
 
-1. Open `http://127.0.0.1:8501`. With **Show hint** checked, expand
-   **Developer Debug Info** and note the secret. Make an in-range guess
-   above it and confirm the game says **HIGHER**, or guess below it and
-   confirm it says **LOWER**.
-2. Select **Report a bug**, describe the reversed hint, and submit. Save
-   the recovery code and the report ID. In **My reports**, use **Refresh
-   reports** until that report shows **Validated**. Check the worker
-   terminal if it reports a failure.
-3. Expand the validated report and select **Start preview**. Refresh
-   reports again, open the private preview, and use username `preview`
-   and the password displayed on the report. Use the preview's debug panel
-   to find its new secret. Verify that a guess above it gets **LOWER**
-   or a guess below it gets **HIGHER**.
-4. Return to the original tab. Choose **Resolved** and save feedback.
-   Refresh the preview tab to confirm access has closed.
+To return on another visit, enter your saved recovery code in **My reports** and choose **Restore report history**. The code only opens your own reports. You can also use `python -m scripts.report_history` with the same database and recovery code.
 
-To exercise a second live repair, submit a fresh report saying the submit
-button has the wrong case and icon. Enter `The label should be exactly
-SUBMIT GUESS 👍` as the expected behavior. In the new preview, confirm the
-uppercase label and thumbs-up emoji, then click the button to make a guess.
+## 4. Review the fix
 
-## 3. Review the exact fix
-
-In a third PowerShell window, run `init` once if you need a developer key.
-Use your existing developer key if you already initialized the inbox.
+In a third PowerShell window, set the same database path. Run `init` once if you need a developer key. Save the displayed key privately. Review the candidate and record a decision after the player has marked it **Resolved**.
 
 ```powershell
 $env:GGI_REPORT_DATABASE = '.local/mvp-demo.sqlite3'
@@ -78,37 +57,8 @@ $env:GGI_REPORT_DATABASE = '.local/mvp-demo.sqlite3'
 .\.venv\Scripts\python.exe -m scripts.developer_inbox approve REPORT_ID
 ```
 
-The review shows the candidate digest, diff, validation results, and player
-feedback. The approval command prints the saved decision and the same digest.
-Approval records your review. The live source stays available for replaying
-the original bug. Stop the worker with **Ctrl+C** and clear the API key from
-that PowerShell session with `Remove-Item Env:\OPENAI_API_KEY`.
+Use `list` to find report IDs or `reject REPORT_ID` to record a rejection. The inbox prompts for the developer key and shows the candidate digest, diff, validation results, and player feedback. After approval, refresh **My reports** to see **Approved**. The original game source stays unchanged.
 
-## Repeatable checks
+If you lose the developer key, rename `.local/developer-key.json` and run `init` to create a new one. Report history stays available.
 
-After setting the two image IDs as above, run this command to exercise the
-report, worker, Docker validator, preview, feedback, and review together. It
-uses a fake provider and an isolated database.
-
-```powershell
-$env:GGI_RUN_DOCKER_TESTS = '1'
-.\.venv\Scripts\python.exe -m pytest tests/test_mvp_workflow.py -q
-```
-
-The Docker-backed test covers four reports. Each case submits the player's
-actual text, runs a regression on the original and the candidate, plays
-the private preview, saves feedback, and records a developer decision.
-
-| Report | What the player verifies |
-| --- | --- |
-| Reversed hint | A wrong guess gets a hint pointing toward the secret. |
-| Submit button | The exact label is **SUBMIT GUESS 👍**, and the button submits a guess. |
-| Scoring | A wrong high guess deducts five points. |
-| Attempt limit | Normal remains playable after seven wrong guesses and ends on guess eight. |
-
-Verification for this rebuild passed all four cases with a fake provider and
-real Docker. The live-provider checkpoint for the hint and button cases
-still needs an API key.
-The worker keeps reports submitted before the sharing notice local. The MVP
-runs one local worker and one active preview. **Still broken** records the
-player's outcome and ends the flow for that report.
+Stop the worker with **Ctrl+C**. Clear the key from that PowerShell window with `Remove-Item Env:\OPENAI_API_KEY`. For a repeatable run without a paid API request, see [the test guide](known-bugs.md#run-the-tests).

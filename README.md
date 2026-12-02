@@ -1,95 +1,54 @@
-﻿# Game Glitch Investigator
+# Game Glitch Investigator
 
-An AI-assisted game repair system that lets players report gameplay bugs, try candidate fixes, and submit verified repairs for developer review without writing or modifying code.
+A player describes a bug in the number-guessing game. An AI proposes a fix from that report, selected gameplay details, and the pinned game source. Docker tests the fix, and the player tries it in a private preview. A developer can review the exact patch, test results, and player feedback before approving it for a future update.
 
-**Status — local MVP for report-driven game repair.** Describe a gameplay or UI problem, try a validated candidate from **My reports**, and record a developer decision in the CLI. [Submission walkthrough](docs/mvp-demo.md)
+**Start here ? [Run a repair from report to approval](docs/mvp-demo.md).**
 
-## The Idea
+## What I thought I was building
 
-When a player encounters broken game logic or unexpected state, they should be able to describe the problem from inside the game. AI investigates the report using relevant diagnostic context and authorized source code, creates a regression test, and proposes a fix.
-
-If automated checks pass, the player receives a temporary private preview to try the repaired game. A confirmed fix goes to the developer with the code changes, test evidence, and player feedback. The developer decides whether to integrate it.
-
-## Who It Is For
-
-- **Players:** Report problems and verify candidate fixes through the game interface, without managing code.
-- **Developers:** Review proposed repairs and supporting evidence, then approve or reject them while retaining control over integration and releases.
-
-## Local MVP Workflow
-
-1. **Report:** The player describes the bug in an accessible in-game form. Relevant diagnostic context is captured automatically, excluding sensitive information.
-2. **Investigate:** The live worker sends the player's description, expected behavior, selected gameplay observations, and pinned game source to OpenAI. The report form explains this before submission.
-3. **Test and repair:** AI creates a regression test, implements a candidate patch, and runs regression and existing automated tests. If it cannot produce a validated candidate, the system explains why.
-4. **Preview:** The player starts a password-protected, temporary preview from **My reports**.
-5. **Verify:** The player records **Resolved** or **Still broken** against the candidate they played.
-6. **Review:** The developer inspects the diff, test outcomes, and feedback in the authenticated CLI, then records approval or rejection for a player-confirmed fix.
-
-## MVP Scope and Boundaries
-
-- Support gameplay and UI changes in this number-guessing game when the requested behavior can be tested.
-- Keep candidate changes separate from the live game throughout the repair process.
-- Limit automated repair attempts per report.
-- Isolate candidate execution and preview deployments.
-- Give the AI only authorized access, without unrestricted infrastructure or secret access.
-- Require developer approval before integration, with no automatic merging or production deployment.
-
-Repairing arbitrary external games, multiplayer synchronization, network infrastructure bugs, UI redesign, new gameplay features, and multi-game support are outside the initial scope.
-
-## What Success Looks Like
-
-A nontechnical player can report a supported bug, receive a tested playable candidate or a clear failure explanation, and confirm whether the issue is fixed. Confirmed candidates reach the developer with enough evidence to make a review decision, while the original live game remains unchanged.
-
-We plan to track:
-
-- The percentage of supported reports that produce validated candidates.
-- The percentage of candidate fixes confirmed by players.
-- The percentage of submitted fixes approved by developers.
-- Time from bug submission to playable candidate.
-- The percentage of approved fixes that introduce regressions.
-
-## Run the Current Game
-
-Install dependencies:
-
-```bash
-pip install -r requirements.txt
+```mermaid
+flowchart LR
+    Submit["Submit a report"] --> Try["Try the preview"] --> Approve["Developer approves"]
+    style Submit fill:#dbeafe,stroke:#1d4ed8,color:#172554
+    style Try fill:#ede9fe,stroke:#6d28d9,color:#2e1065
+    style Approve fill:#dcfce7,stroke:#15803d,color:#052e16
 ```
 
-Start the Streamlit game:
+## What I actually built
 
-```bash
-python -m streamlit run app.py --server.address 127.0.0.1
+```mermaid
+flowchart TD
+    Submit["Submit a report"] --> Queue["Save report and diagnostics in SQLite"]
+    Queue --> Worker["Live worker claims the report"]
+    Worker --> AI["OpenAI proposes a patch and regression test"]
+    AI --> Validate["Docker tests baseline and candidate"]
+    Validate -->|Passed| History["My reports"]
+    Validate -->|Failed| History
+    History -->|Validated repair| Gateway["Start an expiring, password-protected preview"]
+    Gateway --> Try["Try the preview"]
+    Try --> Feedback["Save player feedback"]
+    Feedback -->|Resolved| Review["Review the diff, test results, and feedback"]
+    Review --> Approve["Developer approves"]
+    Approve --> History
+    style Submit fill:#dbeafe,stroke:#1d4ed8,color:#172554
+    style Try fill:#ede9fe,stroke:#6d28d9,color:#2e1065
+    style Approve fill:#dcfce7,stroke:#15803d,color:#052e16
 ```
 
-Install development dependencies and run the ordinary behavior tests:
+Approval records a decision for the tested candidate. The original game stays available so you can reproduce the bug.
 
-```bash
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
-```
+## Run it
 
-Reproduce the intentionally retained bugs separately:
+Use the [PowerShell walkthrough](docs/mvp-demo.md) to launch the game, configure the live worker, and try a repair. The live workflow uses Python 3.12, Windows Docker Desktop in Linux mode, and an OpenAI API key.
 
-```bash
-python -m pytest verification/known_bugs -q --tb=short
-```
+## Architecture
 
-The known-bug suite is expected to report **7 failures** on this demo. See [known bugs and reproduction steps](docs/known-bugs.md) for the intended behavior and how these checks will validate future repairs.
+See [how the repair workflow fits together](docs/repair-architecture.md), including what the worker sends to OpenAI, how Docker validates a candidate, and how player and developer access work.
 
-Use **Report a bug** below the game. Save the private recovery code to open your history under **My reports** or retrieve it from the terminal with `python -m scripts.report_history`. See the [reporting guide and manual checkpoint](docs/in-game-reporting.md).
+## Component demos
 
-Milestone 2 also includes runnable demonstrations for [diagnostic snapshots](docs/diagnostic-snapshots.md), [report storage](docs/report-storage.md), and [private recovery codes](docs/report-recovery.md).
+Run [the repair stages individually](docs/component-demos.md) to explore workspace export, Docker tests, live AI generation, and private previews.
 
-For developer access, run `python -m scripts.developer_inbox init` once, save the generated key, then use `python -m scripts.developer_inbox list` or `python -m scripts.developer_inbox show REPORT_ID`. See the [developer inbox guide](docs/developer-inbox.md).
+## Tests
 
-Run `python -m scripts.repair_worker --live` in a separate terminal with the Docker images and API key configured. Select **Refresh reports** in **My reports** to check progress. The worker also supports the original simulation mode. [Live setup](docs/mvp-demo.md) · [Worker guide](docs/repair-worker.md) · [Architecture](docs/repair-architecture.md)
-
-Run `python -m scripts.demo_candidate_workspace` to inspect a sample reversed-hint fix against the pinned source. See the [workspace guide and manual checkpoint](docs/candidate-workspaces.md).
-
-The restricted candidate runner checks the sample fix in local Docker Desktop. Build the runtime image and run the [runner demo and isolation checks](docs/candidate-runner.md).
-
-The [validation demo](docs/candidate-validation.md) compares the pinned baseline and the sample fix, then saves the verdict and test evidence as local JSON.
-
-The [opt-in AI investigation demo](docs/ai-investigation.md) asks OpenAI for a repair based on a synthetic hint report and checks the proposal with that same validator.
-
-The [private preview demo](docs/candidate-preview.md) lets you play a saved, validated AI fix on the same computer and closes the preview when you stop the command.
+Use the [test guide and known bugs](docs/known-bugs.md) for the standard suite, expected failures in the original game, and the four Docker-backed repair scenarios.
