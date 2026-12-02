@@ -3,21 +3,24 @@
 from pandas import DataFrame
 import streamlit as st
 
-from repair.developer import DeveloperCredentialError, DeveloperReportService, InvalidDeveloperKeyError
+from repair.developer import DeveloperCredentialError, DeveloperReportService, InvalidDeveloperKeyError, ReviewError
+from repair.previews import PREVIEW_URL, PREVIEW_USER
 from repair.storage import StorageError
+from repair.verification import VerificationError
 
 
 _SWITCH = "developer_dashboard_open"
 _INPUT = "developer_dashboard_key_input"
 _KEY = "developer_dashboard_session_key"
 _ERROR = "developer_dashboard_login_error"
+_ACTION_ERROR = "developer_dashboard_action_error"
 _FILTER = "developer_dashboard_validated_only"
 _REPORT = "developer_dashboard_report"
 _AUTH_ERRORS = (DeveloperCredentialError, InvalidDeveloperKeyError)
 
 
 def _clear_dashboard_session() -> None:
-    for key in (_INPUT, _KEY, _ERROR, _FILTER, _REPORT):
+    for key in (_INPUT, _KEY, _ERROR, _ACTION_ERROR, _FILTER, _REPORT):
         st.session_state.pop(key, None)
 
 
@@ -60,6 +63,47 @@ def _report_table(reports) -> None:
     st.dataframe(frame.style.apply(_row_style, axis=1), hide_index=True, width="stretch")
 
 
+def _review_action(action, *args, **kwargs) -> None:
+    try:
+        action(st.session_state.get(_KEY), *args, **kwargs)
+    except _AUTH_ERRORS as error:
+        _clear_dashboard_session()
+        st.session_state[_ERROR] = str(error)
+    except (ReviewError, VerificationError, StorageError) as error:
+        st.session_state[_ACTION_ERROR] = str(error)
+
+
+def _review_controls(service: DeveloperReportService, key: str, report_id: str, candidate: dict) -> None:
+    digest = candidate["candidate_digest"]
+    preview = service.preview_state(key, report_id)
+    status = preview["status"] if preview else None
+    st.markdown("**Review preview**")
+    if status == "ready" and not preview["password"]:
+        st.caption("The preview has expired. Refresh after it closes.")
+    elif status:
+        st.caption(f"Preview status · {status.capitalize()}")
+    if status in ("queued", "starting", "ready", "stopping"):
+        if preview["password"]:
+            st.caption(f"Sign in as `{PREVIEW_USER}` with this preview password.")
+            st.code(preview["password"], language=None)
+            st.link_button("Open review preview", PREVIEW_URL)
+        st.button("Stop review preview", key=f"review-stop-{preview['id']}", disabled=status == "stopping",
+                  on_click=_review_action, args=(service.stop_preview, report_id, preview["id"]))
+    else:
+        st.button("Start review preview", key=f"review-start-{report_id}-{digest}",
+                  on_click=_review_action, args=(service.start_preview, report_id),
+                  kwargs={"expected_digest": digest})
+
+    decision = candidate["decision"]
+    if decision:
+        st.caption(f"Decision · {decision.capitalize()}")
+    approve, reject = st.columns(2)
+    for column, label, value in ((approve, "Approve", "approved"), (reject, "Reject", "rejected")):
+        column.button(label, key=f"review-{value}-{report_id}-{digest}", disabled=decision is not None,
+                      on_click=_review_action, args=(service.record_decision, report_id, value),
+                      kwargs={"expected_digest": digest})
+
+
 def _report_details(service: DeveloperReportService, key: str, report_id: str) -> None:
     report = service.get_report(key, report_id)
     if report is None:
@@ -89,6 +133,7 @@ def _report_details(service: DeveloperReportService, key: str, report_id: str) -
         st.caption("Validation")
         st.dataframe([{"Check": label, **check} for label, check in candidate["checks"].items()],
                      hide_index=True, width="stretch")
+        _review_controls(service, key, report_id, candidate)
 
 
 @st.dialog("Developer dashboard", width="large", on_dismiss=_close_dashboard)
@@ -101,6 +146,9 @@ def _dashboard_panel() -> None:
         _login_form(service)
         return
     try:
+        st.button("Refresh dashboard")
+        if message := st.session_state.pop(_ACTION_ERROR, None):
+            st.error(message)
         validated_only = st.checkbox("Validated only", value=True, key=_FILTER)
         reports = service.list_dashboard_reports(key, validated_only=validated_only)
         if not reports:
@@ -116,7 +164,7 @@ def _dashboard_panel() -> None:
         _clear_dashboard_session()
         st.session_state[_ERROR] = str(error)
         st.rerun()
-    except StorageError as error:
+    except (StorageError, ReviewError) as error:
         st.error(str(error))
 
 

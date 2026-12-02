@@ -123,8 +123,8 @@ def ready_state(service, code, report_id):
     return state if state and state["password"] else None
 
 
-def wait_for(function):
-    deadline = monotonic() + 15
+def wait_for(function, *, timeout=15):
+    deadline = monotonic() + timeout
     while monotonic() < deadline:
         if value := function():
             return value
@@ -132,9 +132,9 @@ def wait_for(function):
     pytest.fail("Preview did not reach the expected state.")
 
 
-def start_game():
+def start_game(*, timeout=15):
     with patch("random.randint", return_value=50):
-        app = AppTest.from_file(APP, default_timeout=15).run()
+        app = AppTest.from_file(APP, default_timeout=timeout).run()
     assert not app.exception
     return app
 

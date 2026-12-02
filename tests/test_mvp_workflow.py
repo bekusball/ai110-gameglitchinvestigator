@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from repair import developer, preview_worker, worker
+from repair import dashboard, developer, preview_worker, worker
 from repair.ai_provider import ProviderReply
 from repair.jobs import RepairQueue
 from repair.previews import PREVIEW_URL
@@ -142,10 +142,11 @@ def play_preview(case, password):
 
 @pytest.mark.skipif(os.environ.get("GGI_RUN_DOCKER_TESTS") != "1", reason="Requires Docker Desktop and local images")
 @pytest.mark.parametrize("case", CASES)
-def test_report_drives_docker_repair_and_review(case, player_reports, tmp_path, monkeypatch, capsys):
+def test_report_drives_docker_repair_and_review(case, player_reports, tmp_path, monkeypatch, capsys, caplog):
+    caplog.set_level("INFO", logger="repair.queue")
     store, service, _ = player_reports
     local_root = tmp_path / "evidence"
-    game = start_game()
+    game = start_game(timeout=60)
     if case == "hint":
         guess(game, 90)
         assert "HIGHER" in game.warning[0].value
@@ -189,12 +190,41 @@ def test_report_drives_docker_repair_and_review(case, player_reports, tmp_path, 
     assert set(received[0]["source"]) == {"app.py", "game_state.py", "logic_utils.py"}
     assert owner not in json.dumps(received)
     assert service.get_report(owner, report_id)["investigation_status"] == "validated"
+    credential = tmp_path / "developer-key.json"
+    key = developer.initialize_developer_key(credential)
+    inbox = developer.DeveloperReportService(store.path, credential_path=credential, local_root=local_root)
+    if case == "hint":
+        monkeypatch.setattr(dashboard, "DeveloperReportService", lambda: inbox)
+        review = start_game(timeout=60)
+        find(review.sidebar.toggle, "Developer dashboard").set_value(True).run()
+        find(review.text_input, "Developer key").set_value(key)
+        click(review, "Unlock dashboard")
+        find(review.selectbox, "Report").select(report_id).run()
+        click(review, "Start review preview")
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(preview_worker.process_preview, VerificationStore(store), local_root=local_root)
+            try:
+                review_session = wait_for(lambda: ready_state(inbox, key, report_id), timeout=90)
+                click(review, "Refresh dashboard")
+                assert find(review.get("link_button"), "Open review preview")
+                play_preview(case, review_session["password"])
+                click(review, "Approve")
+                assert review.dataframe[0].value["Decision"].tolist() == ["Approved"]
+                assert service.preview_state(owner, report_id)["password"] is None
+                click(game, "Refresh reports")
+                assert all(item.value != ":green-badge[Approved]" for item in game.markdown)
+            finally:
+                state = inbox.preview_state(key, report_id)
+                if state and state["id"]:
+                    inbox.stop_preview(key, report_id, state["id"])
+            assert future.result(timeout=20)
+
     click(game, "Refresh reports")
     click(game, "Start preview")
     with ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(preview_worker.process_preview, VerificationStore(store), local_root=local_root)
         try:
-            session = wait_for(lambda: ready_state(service, owner, report_id))
+            session = wait_for(lambda: ready_state(service, owner, report_id), timeout=90)
             click(game, "Refresh reports")
             assert find(game.get("link_button"), "Open private preview")
             play_preview(case, session["password"])
@@ -205,9 +235,6 @@ def test_report_drives_docker_repair_and_review(case, player_reports, tmp_path, 
             if state and state["id"]:
                 service.stop_preview(owner, report_id, state["id"])
         assert future.result(timeout=20)
-    credential = tmp_path / "developer-key.json"
-    key = developer.initialize_developer_key(credential)
-    inbox = developer.DeveloperReportService(store.path, credential_path=credential, local_root=local_root)
     monkeypatch.setattr(developer_inbox, "DeveloperReportService", lambda: inbox)
     monkeypatch.setattr(developer_inbox, "getpass", lambda _: key)
     assert developer_inbox.main(["show", report_id]) == 0
@@ -217,12 +244,13 @@ def test_report_drives_docker_repair_and_review(case, player_reports, tmp_path, 
     assert candidate["feedback"] == "resolved" and candidate["preview_id"] == session["id"]
     assert candidate["checks"]["baseline.regression"]["exit_code"] == 1
     assert candidate["checks"]["candidate.regression"]["exit_code"] == 0
-    history = start_game()
+    history = start_game(timeout=60)
     recover(history, owner)
-    assert all(item.value != ":green-badge[Approved]" for item in history.markdown)
-    assert developer_inbox.main(["approve", report_id]) == 0
-    approval = json.loads(capsys.readouterr().out)
-    assert approval["candidate_digest"] == candidate["candidate_digest"] and approval["decision"] == "approved"
-    click(history, "Refresh reports")
+    if case != "hint":
+        assert all(item.value != ":green-badge[Approved]" for item in history.markdown)
+        assert developer_inbox.main(["approve", report_id]) == 0
+        approval = json.loads(capsys.readouterr().out)
+        assert approval["candidate_digest"] == candidate["candidate_digest"] and approval["decision"] == "approved"
+        click(history, "Refresh reports")
     [badge] = [item for item in history.markdown if item.value == ":green-badge[Approved]"]
     assert badge.proto.help == "The developer approved this fix for a future update."

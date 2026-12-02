@@ -3,6 +3,7 @@ import pytest
 from repair.developer import DeveloperReportService, InvalidDeveloperKeyError, initialize_developer_key
 from repair.jobs import RepairQueue
 from repair.previews import load_validated_artifact
+from repair.verification import VerificationStore
 from repair_test_support import RUN_ID, click, find, player_reports, records, snapshot, start_game, verified_records
 
 
@@ -63,3 +64,46 @@ def test_settings_switch_locks_dashboard_and_preserves_the_round(dashboard_data,
     find(game.sidebar.toggle, "Developer dashboard").set_value(True).run()
     assert not game.dataframe
     find(game.text_input, "Developer key")
+
+
+@pytest.mark.parametrize(("button", "decision"), [("Approve", "Approved"), ("Reject", "Rejected")])
+def test_dashboard_previews_and_decides_before_player_feedback(
+    dashboard_data, player_reports, monkeypatch, button, decision,
+):
+    from repair import dashboard
+
+    service, key, _, report_id, _ = dashboard_data
+    monkeypatch.setattr(dashboard, "DeveloperReportService", lambda: service)
+    game = start_game(timeout=60)
+    find(game.sidebar.toggle, "Developer dashboard").set_value(True).run()
+    find(game.text_input, "Developer key").set_value(key)
+    click(game, "Unlock dashboard")
+    find(game.selectbox, "Report").select(report_id).run()
+    assert any("Go HIGHER!" in diff.value for diff in game.code)
+    checks = next(table.value["Check"] for table in game.dataframe if "Check" in table.value)
+    assert "baseline.regression" in checks.tolist()
+
+    click(game, "Start review preview")
+    store, _, _ = player_reports
+    verification = VerificationStore(store)
+    request = verification.claim()
+    assert request is not None and verification.ready(request.id, "review-only-password")
+    click(game, "Refresh dashboard")
+    assert find(game.get("link_button"), "Open review preview")
+    assert any(code.value == "review-only-password" for code in game.code)
+
+    click(game, button)
+    assert game.dataframe[0].value["Decision"].tolist() == [decision]
+    assert find(game.button, "Approve").disabled and find(game.button, "Reject").disabled
+    assert service.get_report(key, report_id)["candidate"]["feedback"] is None
+    assert service.preview_state(key, report_id)["password"] == "review-only-password"
+    click(game, "Stop review preview")
+    assert service.preview_state(key, report_id)["password"] is None
+
+
+def test_dashboard_mutes_rejected_and_nonvalidated_rows():
+    from repair.dashboard import _row_style
+
+    assert not any(_row_style({"Investigation": "Validated", "Decision": "Approved"}))
+    assert all(_row_style({"Investigation": "Validated", "Decision": "Rejected"}))
+    assert all(_row_style({"Investigation": "Queued", "Decision": ""}))

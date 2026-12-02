@@ -48,16 +48,17 @@ To return on another visit, enter your saved recovery code in **My reports** and
 
 ## 4. Review the fix
 
-In a third PowerShell window, set the same database path. Run `init` once if you need a developer key. Save the displayed key privately. Review the candidate and record a decision after the player has marked it **Resolved**.
+Run `init` once from the repository root if you need a developer key. Save the displayed key privately.
 
 ```powershell
-$env:GGI_REPORT_DATABASE = '.local/mvp-demo.sqlite3'
 .\.venv\Scripts\python.exe -m scripts.developer_inbox init
-.\.venv\Scripts\python.exe -m scripts.developer_inbox show REPORT_ID
-.\.venv\Scripts\python.exe -m scripts.developer_inbox approve REPORT_ID
 ```
 
-Use `list` to find report IDs or `reject REPORT_ID` to record a rejection. The inbox prompts for the developer key and shows the candidate digest, diff, validation results, and player feedback. After approval, refresh **My reports** to see **Approved**. The original game source stays unchanged.
+1. Turn on **Developer dashboard** at the bottom of **Settings** and enter your developer key. Clear **Validated only** to include other reports. Rejected and non-validated rows are dimmed.
+2. Select a report to see its attempts, diff, and checks under **More info**. To try the candidate, choose **Start review preview**, then **Refresh dashboard** for the link and password. The developer and player share one preview slot. Choose **Stop review preview** when finished.
+3. Choose **Approve** or **Reject**. Either decision can be made before or after player feedback. The player sees **Approved** in **My reports** once they save **Resolved** for that same fix and the developer approves it. Closing the dashboard signs you out.
+
+For terminal review, use the same database path and run `python -m scripts.developer_inbox` with `list`, `show REPORT_ID`, `approve REPORT_ID`, or `reject REPORT_ID`. Approval records a decision for a future update.
 
 If you lose the developer key, rename `.local/developer-key.json` and run `init` to create a new one. Report history stays available.
 
