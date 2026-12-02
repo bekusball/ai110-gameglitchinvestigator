@@ -117,6 +117,34 @@ def test_cleanup_when_caller_raises(baseline):
     assert not path.exists()
 
 
+def test_interrupted_workspace_stops_an_active_git_read_and_removes_the_copy(baseline, monkeypatch):
+    repo, revision, parent = baseline
+    popen = subprocess.Popen
+    started = []
+
+    class SelectionChanged(Exception):
+        pass
+
+    def slow_blob_read(command, *args, **kwargs):
+        if command[-3:-1] != ["cat-file", "blob"]:
+            return popen(command, *args, **kwargs)
+        process = popen([sys.executable, "-c", "from time import sleep; sleep(30)"], *args, **kwargs)
+        started.append(process)
+        return process
+
+    def checkpoint():
+        if started:
+            assert started[0].poll() is None
+            raise SelectionChanged
+
+    monkeypatch.setattr(subprocess, "Popen", slow_blob_read)
+    with pytest.raises(SelectionChanged):
+        with open_candidate_workspace(repository=repo, revision=revision, temp_parent=parent, checkpoint=checkpoint):
+            pytest.fail("An interrupted read must not yield a workspace")
+    assert len(started) == 1 and started[0].poll() is not None
+    assert list(parent.iterdir()) == [repo]
+
+
 def test_failed_write_removes_partial_copy(baseline, monkeypatch):
     repo, revision, parent = baseline
     write_bytes = Path.write_bytes

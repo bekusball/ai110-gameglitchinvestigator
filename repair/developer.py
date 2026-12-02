@@ -4,6 +4,7 @@ The local account and filesystem are trusted. The developer key protects this
 service's entry points, not direct access to the database by that account.
 """
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from hashlib import sha256
 from hmac import compare_digest
@@ -164,7 +165,8 @@ class DeveloperReportService:
                 WHERE report_id = ? ORDER BY number DESC""", (report_id,)).fetchall()
         return [dict(row) for row in rows]
 
-    def get_report(self, key: str | None, report_id: str) -> dict[str, Any] | None:
+    def get_report(self, key: str | None, report_id: str, *,
+                   checkpoint: Callable[[], None] | None = None) -> dict[str, Any] | None:
         with self._connection(key) as (db, version):
             if not isinstance(report_id, str) or not report_id.strip() or len(report_id) > 128:
                 raise ValueError("Report unavailable.")
@@ -186,7 +188,7 @@ class DeveloperReportService:
         if candidate is not None:
             review = dict(candidate)
             try:
-                artifact, diff = self._load_review_artifact(candidate)
+                artifact, diff = self._load_review_artifact(candidate, checkpoint=checkpoint)
             except ReviewError as error:
                 review["evidence_error"] = str(error)
             else:
@@ -224,10 +226,14 @@ class DeveloperReportService:
             _require_developer_previews(version)
             request_preview_stop(db, report_id, preview_id)
 
-    def _load_review_artifact(self, candidate: sqlite3.Row) -> tuple[ValidatedArtifact, str]:
+    def _load_review_artifact(self, candidate: sqlite3.Row, *,
+                              checkpoint: Callable[[], None] | None = None) -> tuple[ValidatedArtifact, str]:
         try:
             artifact = load_validated_artifact(candidate["investigation_id"], local_root=self._local_root)
-            with open_candidate_workspace(artifact.files, revision=artifact.revision, profile=artifact.profile) as workspace:
+            with open_candidate_workspace(artifact.files, revision=artifact.revision, profile=artifact.profile,
+                                          checkpoint=checkpoint) as workspace:
+                if checkpoint is not None:
+                    checkpoint()
                 if artifact.digest != candidate["candidate_digest"] or workspace_digest(workspace.path) != artifact.digest:
                     raise ReviewError("The candidate no longer matches the validated report digest.")
                 return artifact, workspace.diff

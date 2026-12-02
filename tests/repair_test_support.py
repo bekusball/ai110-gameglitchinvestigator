@@ -139,6 +139,17 @@ def start_game(*, timeout=15):
     return app
 
 
+def wait_for_report_details(app):
+    def ready():
+        if any(item.value == "Loading report details…" for item in app.info):
+            app.run()
+        assert not app.exception
+        return all(item.value != "Loading report details…" for item in app.info)
+
+    # AppTest has no browser timer to run the polling fragment.
+    wait_for(ready, timeout=60)
+
+
 def find(elements, label):
     element = next((item for item in elements if item.label == label), None)
     assert element is not None, f"Expected the {label!r} control"

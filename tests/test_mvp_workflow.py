@@ -16,7 +16,9 @@ from repair.verification import VerificationStore
 from repair.workspaces import REGRESSION_PATH, open_candidate_workspace
 from scripts import developer_inbox
 from scripts.demo_candidate_workspace import hint_demo_replacements
-from repair_test_support import click, describe, find, guess, player_reports, ready_state, recover, start_game, wait_for
+from repair_test_support import (
+    click, describe, find, guess, player_reports, ready_state, recover, start_game, wait_for, wait_for_report_details,
+)
 
 
 CASES = {
@@ -200,12 +202,14 @@ def test_report_drives_docker_repair_and_review(case, player_reports, tmp_path, 
         find(review.text_input, "Developer key").set_value(key)
         click(review, "Unlock dashboard")
         find(review.selectbox, "Report").select(report_id).run()
+        wait_for_report_details(review)
         click(review, "Start review preview")
         with ThreadPoolExecutor(max_workers=1) as executor:
             future = executor.submit(preview_worker.process_preview, VerificationStore(store), local_root=local_root)
             try:
                 review_session = wait_for(lambda: ready_state(inbox, key, report_id), timeout=90)
                 click(review, "Refresh dashboard")
+                wait_for_report_details(review)
                 assert find(review.get("link_button"), "Open review preview")
                 play_preview(case, review_session["password"])
                 click(review, "Approve")

@@ -1,10 +1,15 @@
+from concurrent.futures import CancelledError
+from threading import Event
+
 import pytest
 
 from repair.developer import DeveloperReportService, InvalidDeveloperKeyError, initialize_developer_key
 from repair.jobs import RepairQueue
 from repair.previews import load_validated_artifact
 from repair.verification import VerificationStore
-from repair_test_support import RUN_ID, click, find, player_reports, records, snapshot, start_game, verified_records
+from repair_test_support import (
+    RUN_ID, click, find, player_reports, records, snapshot, start_game, verified_records, wait_for_report_details,
+)
 
 
 @pytest.fixture
@@ -66,6 +71,46 @@ def test_settings_switch_locks_dashboard_and_preserves_the_round(dashboard_data,
     find(game.text_input, "Developer key")
 
 
+def test_dashboard_switching_reports_cancels_the_inflight_read(dashboard_data, monkeypatch):
+    from repair import dashboard
+
+    service, key, _, first, second = dashboard_data
+    original = service.get_report
+    started, interrupted, cleanup = Event(), Event(), Event()
+
+    def read_report(key, report_id, *, checkpoint):
+        if report_id != first:
+            return original(key, report_id, checkpoint=checkpoint)
+        started.set()
+        try:
+            while not cleanup.wait(0.02):
+                checkpoint()
+        except CancelledError:
+            interrupted.set()
+            raise
+
+    monkeypatch.setattr(dashboard, "DeveloperReportService", lambda: service)
+    monkeypatch.setattr(service, "get_report", read_report)
+    game = start_game()
+    find(game.sidebar.toggle, "Developer dashboard").set_value(True).run()
+    find(game.text_input, "Developer key").set_value(key)
+    click(game, "Unlock dashboard")
+    find(game.checkbox, "Validated only").uncheck().run()
+    try:
+        find(game.selectbox, "Report").select(first).run()
+        assert started.wait(5)
+        assert any(message.value == "Loading report details…" for message in game.info)
+        assert not any(caption.value == f"Report {first}" for caption in game.caption)
+
+        find(game.selectbox, "Report").select(second).run()
+        assert interrupted.wait(5)
+        wait_for_report_details(game)
+        assert any(caption.value == f"Report {second}" for caption in game.caption)
+        assert not any(caption.value == f"Report {first}" for caption in game.caption)
+    finally:
+        cleanup.set()
+
+
 @pytest.mark.parametrize(("button", "decision"), [("Approve", "Approved"), ("Reject", "Rejected")])
 def test_dashboard_previews_and_decides_before_player_feedback(
     dashboard_data, player_reports, monkeypatch, button, decision,
@@ -79,6 +124,7 @@ def test_dashboard_previews_and_decides_before_player_feedback(
     find(game.text_input, "Developer key").set_value(key)
     click(game, "Unlock dashboard")
     find(game.selectbox, "Report").select(report_id).run()
+    wait_for_report_details(game)
     assert any("Go HIGHER!" in diff.value for diff in game.code)
     checks = next(table.value["Check"] for table in game.dataframe if "Check" in table.value)
     assert "baseline.regression" in checks.tolist()
@@ -89,10 +135,12 @@ def test_dashboard_previews_and_decides_before_player_feedback(
     request = verification.claim()
     assert request is not None and verification.ready(request.id, "review-only-password")
     click(game, "Refresh dashboard")
+    wait_for_report_details(game)
     assert find(game.get("link_button"), "Open review preview")
     assert any(code.value == "review-only-password" for code in game.code)
 
     click(game, button)
+    wait_for_report_details(game)
     assert game.dataframe[0].value["Decision"].tolist() == [decision]
     assert find(game.button, "Approve").disabled and find(game.button, "Reject").disabled
     assert service.get_report(key, report_id)["candidate"]["feedback"] is None
