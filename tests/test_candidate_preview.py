@@ -12,41 +12,10 @@ import pytest
 
 from repair import previews
 from repair.runner import RunnerError
-from repair.validation import workspace_digest
-from repair.workspaces import BASELINE_REVISION, REGRESSION_PATH, open_candidate_workspace
-from scripts.demo_candidate_workspace import hint_demo_replacements
-
-
-RUN_ID = "1" * 32
-VALIDATION_ID = "2" * 32
-IMAGE_ID = "sha256:" + "a" * 64
-
-
-@pytest.fixture
-def records(tmp_path):
-    investigations, validations = (tmp_path / "ai-investigations", tmp_path / "validation")
-    investigations.mkdir()
-    validations.mkdir()
-    evidence = validations / f"{VALIDATION_ID}.json"
-    evidence.write_text(json.dumps({
-        "schema_version": 1, "run_id": VALIDATION_ID, "verdict": "validated",
-        "revision": BASELINE_REVISION, "image_id": IMAGE_ID, "candidate_digest": "a" * 64,
-        "checks": {
-            f"{side}.{check}": {
-                "status": "exited", "image_id": IMAGE_ID,
-                "exit_code": int(side == "baseline" and check != "ordinary"),
-            }
-            for side in ("baseline", "candidate") for check in ("ordinary", "trusted_hint", "regression")
-        },
-    }), encoding="utf-8")
-    (investigations / f"{RUN_ID}.json").write_text(json.dumps({
-        "schema_version": 1, "run_id": RUN_ID, "status": "validated", "revision": BASELINE_REVISION,
-        "image_id": IMAGE_ID, "validation_evidence": str(evidence),
-        "proposal": {"finding": "Reversed hints.", "files": {
-            "logic_utils.py": "# fixed\n", REGRESSION_PATH: "def test_hint(): assert True\n",
-        }},
-    }), encoding="utf-8")
-    return tmp_path
+from repair.profiles import RepairProfile
+from repair.validation import required_check_exits
+from repair.workspaces import REGRESSION_PATH
+from repair_test_support import IMAGE_ID, RUN_ID, VALIDATION_ID, player_report_records, records, update_record, verified_records
 
 
 def test_loads_the_recorded_candidate_and_validation_identity(records):
@@ -66,15 +35,8 @@ def test_unvalidated_evidence_cannot_launch(records):
 
 
 def test_must_select_a_local_investigation_id(records):
-    with pytest.raises(previews.PreviewError, match="investigation ID"):
+    with pytest.raises(previews.PreviewError, match="saved investigation"):
         previews.load_validated_artifact("../outside", local_root=records)
-
-
-def _update_record(records, directory, run_id, **changes):
-    path = records / directory / f"{run_id}.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    data.update(changes)
-    path.write_text(json.dumps(data), encoding="utf-8")
 
 
 @pytest.mark.parametrize("changes, warning", [
@@ -85,13 +47,24 @@ def _update_record(records, directory, run_id, **changes):
     ({"proposal": {"finding": "Hint fix", "files": {"app.py": "forged"}}}, "proposal contract"),
 ])
 def test_rejects_ineligible_investigation_records(records, changes, warning):
-    _update_record(records, "ai-investigations", RUN_ID, **changes)
+    update_record(records, "ai-investigations", RUN_ID, **changes)
     with pytest.raises(previews.PreviewError, match=warning):
         previews.load_validated_artifact(RUN_ID, local_root=records)
 
 
+def test_player_report_evidence_must_match_profile_and_digest(player_report_records):
+    artifact = previews.load_validated_artifact(RUN_ID, local_root=player_report_records)
+    assert artifact.profile is RepairProfile.PLAYER_REPORT
+    update_record(player_report_records, "validation", VALIDATION_ID, schema_version=1)
+    with pytest.raises(previews.PreviewError, match="matching successful"):
+        previews.load_validated_artifact(RUN_ID, local_root=player_report_records)
+    update_record(player_report_records, "validation", VALIDATION_ID, schema_version=2, candidate_digest="a" * 64)
+    with pytest.raises(previews.PreviewError, match="digests differ"):
+        previews.load_validated_artifact(RUN_ID, local_root=player_report_records)
+
+
 def test_rejects_missing_test_evidence(records):
-    _update_record(records, "validation", VALIDATION_ID, checks={})
+    update_record(records, "validation", VALIDATION_ID, checks={})
     with pytest.raises(previews.PreviewError, match="required test results"):
         previews.load_validated_artifact(RUN_ID, local_root=records)
 
@@ -103,22 +76,11 @@ def test_modified_proposal_is_rejected_before_docker(verified_records, monkeypat
     path = verified_records / "ai-investigations" / f"{RUN_ID}.json"
     proposal = json.loads(path.read_text(encoding="utf-8"))["proposal"]
     proposal["files"]["logic_utils.py"] += "\n# Edited after validation."
-    _update_record(verified_records, "ai-investigations", RUN_ID, proposal=proposal)
+    update_record(verified_records, "ai-investigations", RUN_ID, proposal=proposal)
     monkeypatch.setattr(previews, "_Docker", unexpected_docker)
     with pytest.raises(previews.PreviewError, match="validated digest"):
         with previews.open_candidate_preview(RUN_ID, local_root=verified_records, gateway_image=IMAGE_ID):
             pytest.fail("A modified artifact must never open a session.")
-
-
-@pytest.fixture
-def verified_records(records):
-    with open_candidate_workspace() as baseline:
-        files = hint_demo_replacements(baseline.path)
-    with open_candidate_workspace(files) as candidate:
-        digest = workspace_digest(candidate.path)
-    _update_record(records, "ai-investigations", RUN_ID, proposal={"finding": "Hint fix", "files": files})
-    _update_record(records, "validation", VALIDATION_ID, candidate_digest=digest)
-    return records
 
 
 class RecordingDocker:
@@ -204,12 +166,12 @@ def test_docker_preview_auth_isolation_and_cleanup(verified_records, monkeypatch
     from websockets.sync.client import connect
 
     image = os.environ["GGI_RUNNER_IMAGE_ID"]
-    _update_record(verified_records, "ai-investigations", RUN_ID, image_id=image)
+    update_record(verified_records, "ai-investigations", RUN_ID, image_id=image)
     checks = {
         name: {"status": "exited", "image_id": image, "exit_code": code}
-        for name, code in previews._EXPECTED_EXITS.items()
+        for name, code in required_check_exits(RepairProfile.HINT_DEMO).items()
     }
-    _update_record(verified_records, "validation", VALIDATION_ID, image_id=image, checks=checks)
+    update_record(verified_records, "validation", VALIDATION_ID, image_id=image, checks=checks)
     monkeypatch.setenv("GGI_TEST_SECRET_MARKER", "synthetic env marker")
     with TemporaryDirectory() as config:
         docker = previews._Docker(config)

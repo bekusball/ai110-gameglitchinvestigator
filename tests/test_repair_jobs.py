@@ -11,31 +11,17 @@ from time import time
 
 import pytest
 
-from game_state import new_round, submit_guess
 from repair import developer, storage
 from repair.developer import DeveloperReportService, initialize_developer_key
-from repair.diagnostics import capture_game_state, capture_snapshot, record_guess
 from repair.jobs import RepairQueue
 from repair.reporting import ReportService
 from repair.worker import process_one
 from scripts import developer_inbox, report_history
+from repair_test_support import snapshot
 
 
 REVERSED_HIGH_HINT = "📈 Go HIGHER!"
 REVERSED_LOW_HINT = "📉 Go LOWER!"
-
-
-def snapshot(guess=None, *, hint=None):
-    state = new_round(randint=lambda low, high: 50)
-    events = []
-    if guess is not None:
-        before = capture_game_state(state)
-        outcome, _ = submit_guess(state, str(guess))
-        events = record_guess(
-            [], before, state, outcome=outcome, displayed_hint=hint,
-            displayed_attempts_left=7, displayed_score=0,
-        )
-    return capture_snapshot(state, events, {"revision": "a" * 40, "digest": "b" * 64})
 
 
 @pytest.fixture
@@ -360,7 +346,14 @@ def test_default_adapter_uses_frozen_hint_evidence(reports, guess, hint, status,
 def test_worker_command_processes_at_most_one_job_per_invocation(reports):
     first = submit(reports, description="PRIVATE first")
     second = submit(reports, "second", packet=snapshot())
-    command = [sys.executable, "-m", "scripts.repair_worker", "--once",
+    # Keep the CLI test independent of a worker running in the developer's checkout.
+    entrypoint = (
+        "from functools import partial; from pathlib import Path; from sys import argv; "
+        "from scripts import repair_worker; "
+        "repair_worker.worker_lock = partial(repair_worker.worker_lock, Path(argv.pop(1))); "
+        "raise SystemExit(repair_worker.main())"
+    )
+    command = [sys.executable, "-c", entrypoint, str(reports[0].path.parent), "--once",
                "--database", str(reports[0].path)]
 
     def run_worker(*options):

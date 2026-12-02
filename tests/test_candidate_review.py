@@ -10,11 +10,15 @@ from repair.previews import load_validated_artifact
 from repair.reporting import ReportService
 from repair.storage import ReportStore
 from repair.verification import VerificationStore
-from test_candidate_preview import RUN_ID, records, verified_records
-from test_repair_jobs import snapshot
+from repair_test_support import RUN_ID, player_report_records, records, snapshot, verified_records
 
 
-def test_developer_can_review_and_decide_for_confirmed_legacy_candidate(verified_records: Path):
+@pytest.mark.parametrize(("record_fixture", "edited_file"), [
+    ("verified_records", "logic_utils.py"),
+    ("player_report_records", "app.py"),
+])
+def test_developer_can_review_and_decide_for_confirmed_candidate(request, record_fixture, edited_file):
+    verified_records: Path = request.getfixturevalue(record_fixture)
     store = ReportStore(verified_records / "reports.sqlite3")
     service = ReportService(store)
     player = service.create_identity()
@@ -40,11 +44,14 @@ def test_developer_can_review_and_decide_for_confirmed_legacy_candidate(verified
     request = previews.claim()
     assert request and previews.ready(request.id, "test-password")
     service.save_feedback(player, report_id, request.id, "resolved")
+    assert service.preview_state(player, report_id)["decision"] is None
     shown = inbox.get_report(key, report_id)
     assert shown["candidate"]["feedback"] == "resolved"
-    assert "logic_utils.py" in shown["candidate"]["diff"]
+    assert edited_file in shown["candidate"]["diff"]
     approved = inbox.record_decision(key, report_id, "approved")
     assert approved["candidate_digest"] == artifact.digest
+    assert service.preview_state(player, report_id)["decision"] == "approved"
+    assert service.preview_state(service.create_identity(), report_id) is None
     assert inbox.record_decision(key, report_id, "approved") == approved
     with pytest.raises(ReviewError, match="different decision"):
         inbox.record_decision(key, report_id, "rejected")
@@ -58,3 +65,7 @@ def test_developer_can_review_and_decide_for_confirmed_legacy_candidate(verified
     with upgraded._connection(read_only=True) as db:
         assert db.execute("SELECT ai_notice_version FROM reports WHERE id = ?", (report_id,)).fetchone()[0] == 0
     assert inbox.record_decision(key, report_id, "approved") == approved
+
+    with upgraded._connection() as db:
+        db.execute("UPDATE candidate_reviews SET candidate_digest = ? WHERE report_id = ?", ("f" * 64, report_id))
+    assert service.preview_state(player, report_id)["decision"] is None

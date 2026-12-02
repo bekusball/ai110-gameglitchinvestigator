@@ -1,26 +1,14 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Event
-from time import monotonic, sleep
 
-import pytest
-
-from repair import preview_worker, storage
+from repair import preview_worker
 from repair.jobs import RepairQueue
 from repair.previews import PREVIEW_URL, PreviewSession
-from repair.reporting import ReportService
 from repair.verification import VerificationStore
-from test_repair_jobs import snapshot
+from repair_test_support import player_reports, ready_state, snapshot, wait_for
 
 DIGEST = "b" * 64
-
-
-@pytest.fixture
-def reports(tmp_path, monkeypatch):
-    store = storage.ReportStore(tmp_path / "reports.sqlite3")
-    monkeypatch.setenv("GGI_REPORT_DATABASE", str(store.path))
-    service = ReportService(store)
-    return store, service, service.create_identity()
 
 
 def submit(service, code, *, packet=None, submission_id="first"):
@@ -37,8 +25,8 @@ def validate_next(store):
     assert queue.finish(claim, "validated", investigation_id=claim.token, candidate_digest=DIGEST)
 
 
-def test_worker_wipes_credentials_and_reconciles_only_recorded_preview(reports, monkeypatch):
-    store, service, owner = reports
+def test_worker_wipes_credentials_and_reconciles_only_recorded_preview(player_reports, monkeypatch):
+    store, service, owner = player_reports
     report_id = submit(service, owner)
     validate_next(store)
     verification = VerificationStore(store)
@@ -77,17 +65,3 @@ def test_worker_wipes_credentials_and_reconciles_only_recorded_preview(reports, 
     preview_worker.reconcile_previews(verification)
     assert removed == [request.id]
     assert service.preview_state(owner, report_id)["password"] is None
-
-
-def ready_state(service, code, report_id):
-    state = service.preview_state(code, report_id)
-    return state if state and state["password"] else None
-
-
-def wait_for(function):
-    deadline = monotonic() + 15
-    while monotonic() < deadline:
-        if value := function():
-            return value
-        sleep(0.1)
-    pytest.fail("Preview did not reach the expected state.")

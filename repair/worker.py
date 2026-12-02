@@ -8,10 +8,10 @@ from threading import Event, Thread
 from typing import Any, Protocol
 
 from repair.diagnostics import matches_pinned_game, repair_observations
-from repair.investigation import GameReport, HintProvider, run_investigation
+from repair.investigation import GameReport, RepairProvider, run_investigation
 from repair.jobs import Claim, RepairQueue, WorkerOutcome
 from repair.queue_log import queue_event
-from repair.reporting import _reject_pasted_codes
+from repair.reporting import reject_pasted_credentials
 from repair.storage import AI_NOTICE_VERSION, StorageBusyError, StorageError
 from repair.workspaces import WorkspaceError, open_candidate_workspace
 
@@ -72,12 +72,12 @@ def _heartbeat(queue: RepairQueue, claim: Claim) -> Iterator[None]:
 
 
 def _process_live(queue: RepairQueue, claim: Claim, snapshot: dict[str, Any],
-                  provider_factory: Callable[[], HintProvider], local_root: Path) -> None:
+                  provider_factory: Callable[[], RepairProvider], local_root: Path) -> None:
     if claim.ai_notice_version != AI_NOTICE_VERSION:
         queue.finish(claim, "no_ai_notice")
         return
     try:
-        _reject_pasted_codes(snapshot, claim.description, claim.expected_behavior)
+        reject_pasted_credentials(snapshot, claim.description, claim.expected_behavior)
     except ValueError:
         queue.finish(claim, "private_credentials")
         return
@@ -129,7 +129,7 @@ def _process_live(queue: RepairQueue, claim: Claim, snapshot: dict[str, Any],
 
 
 def process_one(queue: RepairQueue, adapter: InvestigationAdapter | None = None, *,
-                show_payloads: bool = False, provider_factory: Callable[[], HintProvider] | None = None,
+                show_payloads: bool = False, provider_factory: Callable[[], RepairProvider] | None = None,
                 local_root: Path | None = None) -> bool:
     """Handle at most one job claim. Keep adapter calls outside transactions."""
     active_adapter = DemoHintAdapter() if adapter is None else adapter

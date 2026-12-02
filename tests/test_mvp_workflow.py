@@ -16,8 +16,7 @@ from repair.verification import VerificationStore
 from repair.workspaces import REGRESSION_PATH, open_candidate_workspace
 from scripts import developer_inbox
 from scripts.demo_candidate_workspace import hint_demo_replacements
-from test_player_verification import ready_state, reports, wait_for
-from test_reporting_app import click, describe, find, guess, start_game
+from repair_test_support import click, describe, find, guess, player_reports, ready_state, recover, start_game, wait_for
 
 
 CASES = {
@@ -106,12 +105,24 @@ def play_preview(case, password):
             return "\n".join(element.alert.body for element in elements if element.HasField("alert"))
 
         elements = rerun()
+        def secret_from(elements):
+            return int(re.search(r"Secret:\s*\x60?(\d+)", markdown(elements))[1])
+
+        if case == "score":
+            for _ in range(10):
+                if secret_from(elements) < 100:
+                    break
+                restart = next(element.button for element in elements if element.HasField("button")
+                               and element.button.label.startswith("New Game"))
+                rerun(((restart.id, True),))
+                elements = rerun()
+            assert secret_from(elements) < 100, "The scoring preview needs a valid high guess"
         expected_label = "SUBMIT GUESS 👍" if case == "button" else "Submit Guess 🚀"
         button = next(element.button for element in elements if element.HasField("button")
                       and element.button.label == expected_label)
         field = next(element.text_input for element in elements if element.HasField("text_input")
                      and element.text_input.label.startswith("Enter your guess"))
-        secret = int(re.search(r"Secret:\s*\x60?(\d+)", markdown(elements))[1])
+        secret = secret_from(elements)
         value = secret + 1 if secret < 100 else secret - 1
         submission = ((field.id, str(value)), (button.id, True))
         first = rerun(submission)
@@ -131,8 +142,8 @@ def play_preview(case, password):
 
 @pytest.mark.skipif(os.environ.get("GGI_RUN_DOCKER_TESTS") != "1", reason="Requires Docker Desktop and local images")
 @pytest.mark.parametrize("case", CASES)
-def test_report_drives_docker_repair_and_review(case, reports, tmp_path, monkeypatch, capsys):
-    store, service, _ = reports
+def test_report_drives_docker_repair_and_review(case, player_reports, tmp_path, monkeypatch, capsys):
+    store, service, _ = player_reports
     local_root = tmp_path / "evidence"
     game = start_game()
     if case == "hint":
@@ -153,9 +164,8 @@ def test_report_drives_docker_repair_and_review(case, reports, tmp_path, monkeyp
     click(game, "Submit report")
     owner = game.session_state["report_code"]
     report_id = service.list_reports(owner)[0]["id"]
-    with open_candidate_workspace() as baseline:
-        files = fixture_proposal(case, baseline.path)
     received = []
+    repairs_by_report = {fields: scenario for scenario, fields in CASES.items()}
 
     class FakeProvider:
         def check_configuration(self):
@@ -164,7 +174,12 @@ def test_report_drives_docker_repair_and_review(case, reports, tmp_path, monkeyp
         def propose(self, inputs):
             received.append(inputs)
             assert service.get_report(owner, report_id)["investigation_status"] == "investigating"
-            proposal = {"disposition": "supported", "finding": description, "files": files}
+            report = inputs["report"]
+            report_fields = (report["description"], report["expected_behavior"])
+            selected = repairs_by_report[report_fields]
+            with open_candidate_workspace() as baseline:
+                files = fixture_proposal(selected, baseline.path)
+            proposal = {"disposition": "supported", "finding": report["description"], "files": files}
             return ProviderReply(json.dumps(proposal), "resp_fixture", "fixture")
 
     assert worker.process_one(RepairQueue(store), provider_factory=FakeProvider, local_root=local_root)
@@ -202,6 +217,12 @@ def test_report_drives_docker_repair_and_review(case, reports, tmp_path, monkeyp
     assert candidate["feedback"] == "resolved" and candidate["preview_id"] == session["id"]
     assert candidate["checks"]["baseline.regression"]["exit_code"] == 1
     assert candidate["checks"]["candidate.regression"]["exit_code"] == 0
+    history = start_game()
+    recover(history, owner)
+    assert all(item.value != ":green-badge[Approved]" for item in history.markdown)
     assert developer_inbox.main(["approve", report_id]) == 0
     approval = json.loads(capsys.readouterr().out)
     assert approval["candidate_digest"] == candidate["candidate_digest"] and approval["decision"] == "approved"
+    click(history, "Refresh reports")
+    [badge] = [item for item in history.markdown if item.value == ":green-badge[Approved]"]
+    assert badge.proto.help == "The developer approved this fix for a future update."

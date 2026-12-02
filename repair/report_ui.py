@@ -25,7 +25,7 @@ _INVESTIGATION_LABELS = {
 _INVESTIGATION_EXPLANATIONS = {
     "not_queued": "This report was saved before the investigation queue was available.",
     "simulation_only": "The demo found a reversed hint in the saved gameplay. No fix was generated.",
-    "no_matching_hint": "The demo only supports reports with a reversed hint in the saved gameplay.",
+    "no_matching_hint": "The simulated hint demo found no reversed hint in the saved gameplay.",
     "setup_failed": "The worker could not start the investigation after retrying.",
     "setup_expired": "The worker did not start the investigation before its claim expired.",
     "generation_error": "The worker could not generate a candidate. Check the worker terminal for details.",
@@ -95,6 +95,8 @@ def _verify_candidate(service: ReportService, code: str | None, report_id: str) 
         verdict = preview["verdict"]
         if verdict is not None:
             st.success("Feedback saved: Resolved" if verdict == "resolved" else "Feedback saved: Still broken")
+            if preview["decision"] == "approved":
+                st.badge("Approved", color="green", help="The developer approved this fix for a future update.")
             return
         status = preview["status"]
         preview_id = preview["id"]

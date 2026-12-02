@@ -11,6 +11,9 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory, gettempdir
 
+from repair.profiles import RepairProfile
+
+
 BASELINE_REVISION = "2f9ce884b6a3dad5c4a83cab3345118fae31022d"
 REGRESSION_PATH = "candidate_tests/test_regression.py"
 _REPOSITORY = Path(__file__).resolve().parents[1]
@@ -172,7 +175,7 @@ def open_candidate_workspace(
     repository: Path = _REPOSITORY,
     revision: str = BASELINE_REVISION,
     temp_parent: Path | None = None,
-    stable_widgets: bool = False,
+    profile: RepairProfile = RepairProfile.HINT_DEMO,
 ) -> Iterator[CandidateWorkspace]:
     """Yield one prepared source copy and remove it when this context exits."""
     edits = _replacement_bytes(replacements)
@@ -192,7 +195,7 @@ def open_candidate_workspace(
         path = Path(directory)
         try:
             diff = _materialize(repository, path, files, edits)
-            if stable_widgets:
+            if profile is RepairProfile.PLAYER_REPORT:
                 # The pinned reporting suite uses the submit button to drive
                 # gameplay. Its label is not part of those reporting checks.
                 test = path / "tests" / "test_reporting_app.py"

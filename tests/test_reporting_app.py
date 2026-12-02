@@ -1,19 +1,15 @@
 from contextlib import closing
 from copy import deepcopy
 import json
-from pathlib import Path
 import sqlite3
 from unittest.mock import patch
 
 import pytest
-from streamlit.testing.v1 import AppTest
 
 from repair import storage
 from repair.jobs import RepairQueue
 from repair.worker import process_one
-
-
-APP = str(Path(__file__).resolve().parents[1] / "app.py")
+from repair_test_support import click, describe, find, guess, recover, start_game
 
 
 @pytest.fixture
@@ -23,40 +19,6 @@ def database(tmp_path, monkeypatch):
     return path
 
 
-def start_game():
-    with patch("random.randint", return_value=50):
-        app = AppTest.from_file(APP, default_timeout=15).run()
-    assert not app.exception
-    return app
-
-
-def find(elements, label):
-    element = next((item for item in elements if item.label == label), None)
-    assert element is not None, f"Expected the {label!r} control"
-    return element
-
-
-def click(app, label):
-    find(app.button, label).click().run()
-    assert not app.exception
-
-
-def guess(app, value):
-    find(app.text_input, "Enter your guess:").set_value(str(value))
-    click(app, "Submit Guess 🚀")
-
-
-def describe(app, text, expected=""):
-    find(app.text_area, "What went wrong?").set_value(text)
-    find(app.text_area, "What did you expect?").set_value(expected)
-
-
-def recover(app, code):
-    field = find(app.text_input, "Recovery code")
-    field.set_value(code)
-    click(app, "Restore report history")
-
-  
 def saved_reports(database):
     assert database.is_file()
     with closing(sqlite3.connect(database)) as db:

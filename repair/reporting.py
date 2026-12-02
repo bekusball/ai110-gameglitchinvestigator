@@ -30,7 +30,7 @@ def _summary(report: dict[str, Any]) -> dict[str, str | None]:
     return {field: report[field] for field in _REPORT_FIELDS}
 
 
-def _reject_pasted_codes(snapshot, *text_fields):
+def reject_pasted_credentials(snapshot, *text_fields):
     events = snapshot.get("events") if isinstance(snapshot, dict) else None
     # The snapshot validator handles shape and bounds. A hint is its only
     # free-text field, so it and the submitted text get the same check.
@@ -65,7 +65,7 @@ class ReportService:
     def submit_report(self, recovery_code: str | None, *, submission_id, description,
                       snapshot, expected_behavior="", ai_notice_version=0) -> dict[str, str | None]:
         owner_id = self._owner_id(recovery_code)
-        _reject_pasted_codes(snapshot, submission_id, description, expected_behavior)
+        reject_pasted_credentials(snapshot, submission_id, description, expected_behavior)
         report = self._store.submit_report(
             owner_id=owner_id, submission_id=submission_id, description=description,
             snapshot=snapshot, expected_behavior=expected_behavior, ai_notice_version=ai_notice_version,

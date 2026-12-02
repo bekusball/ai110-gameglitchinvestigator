@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from repair import validation
+from repair.profiles import RepairProfile
 from repair.runner import CaseReport, CheckResult, CheckSet, PytestReport, RunnerError, _extract_report
 from repair.workspaces import BASELINE_REVISION, REGRESSION_PATH, CandidateWorkspace
 
@@ -32,7 +33,7 @@ def test_candidate_exit_success_without_test_evidence_is_rejected():
 @pytest.fixture
 def prepared(tmp_path, monkeypatch):
     @contextmanager
-    def open_workspace(replacements=None, *, stable_widgets=False):
+    def open_workspace(replacements=None, *, profile=RepairProfile.HINT_DEMO):
         with TemporaryDirectory(dir=tmp_path) as directory:
             path = Path(directory)
             (path / "logic_utils.py").write_text("original\n", encoding="utf-8")
@@ -89,10 +90,10 @@ def test_records_all_six_checks_and_matches_only_the_exact_candidate(prepared, m
         assert not validation.matches_validated_candidate(evidence, candidate, image_id=IMAGE_ID)
 
 
-def test_general_validation_uses_only_stable_suite_and_report_regression(prepared, monkeypatch):
+def test_player_report_validation_uses_only_stable_suite_and_report_regression(prepared, monkeypatch):
     _, evidence_dir = prepared
     monkeypatch.setattr(validation, "run_candidate", _valid_checks)
-    evidence, _ = validation.validate_candidate(REPLACEMENTS, evidence_dir=evidence_dir, general=True)
+    evidence, _ = validation.validate_candidate(REPLACEMENTS, evidence_dir=evidence_dir, profile=RepairProfile.PLAYER_REPORT)
     assert evidence.verdict == "validated"
     assert evidence.schema_version == 2
     assert set(evidence.checks) == {
@@ -100,8 +101,9 @@ def test_general_validation_uses_only_stable_suite_and_report_regression(prepare
     }
 
 
-@pytest.mark.parametrize(("defect", "expected_reason"), [
+_FAILURES = [
     ("already_passes", "Expected test exit 1"),
+    ("candidate_still_fails", "Expected test exit 0"),
     ("ordinary_failure", "Expected test exit 0"),
     ("timeout", "timed_out"),
     ("different_ids", "different test IDs"),
@@ -111,9 +113,14 @@ def test_general_validation_uses_only_stable_suite_and_report_regression(prepare
     ("collection_error", "Test collection failed"),
     ("nothing_collected", "no runnable cases"),
     ("wrong_image", "runner image changed"),
-    ("hint_case_missing", "Both trusted reversed-hint cases"),
-])
-def test_rejects_unusable_validation_runs(prepared, monkeypatch, defect, expected_reason):
+]
+
+
+@pytest.mark.parametrize(("profile", "defect", "expected_reason"), [
+    (profile, defect, expected_reason)
+    for profile in RepairProfile for defect, expected_reason in _FAILURES
+] + [(RepairProfile.HINT_DEMO, "hint_case_missing", "Both trusted reversed-hint cases")])
+def test_rejects_unusable_validation_runs(prepared, monkeypatch, profile, defect, expected_reason):
     open_workspace, evidence_dir = prepared
 
     def checks(workspace, check, **kwargs):
@@ -132,6 +139,8 @@ def test_rejects_unusable_validation_runs(prepared, monkeypatch, defect, expecte
             return result
         if defect == "already_passes":
             return replace(result, exit_code=0, report=PytestReport(0, _cases((REGRESSION_ID,), "passed")))
+        if defect == "candidate_still_fails" and result.exit_code == 0:
+            return replace(result, exit_code=1, report=PytestReport(0, _cases((REGRESSION_ID,), "assertion_failure")))
         if defect == "different_ids" and result.exit_code == 0:
             return replace(result, report=PytestReport(0, _cases((f"{REGRESSION_PATH}::test_other",), "passed")))
         if defect in {"skipped", "xfail", "execution_error"}:
@@ -142,7 +151,7 @@ def test_rejects_unusable_validation_runs(prepared, monkeypatch, defect, expecte
         return result
 
     monkeypatch.setattr(validation, "run_candidate", checks)
-    evidence, path = validation.validate_candidate(REPLACEMENTS, evidence_dir=evidence_dir)
+    evidence, path = validation.validate_candidate(REPLACEMENTS, evidence_dir=evidence_dir, profile=profile)
     assert evidence.verdict == "rejected"
     assert evidence.reason and expected_reason in evidence.reason
     assert json.loads(path.read_text(encoding="utf-8"))["verdict"] == "rejected"

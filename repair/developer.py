@@ -169,7 +169,7 @@ class DeveloperReportService:
     def _load_review_artifact(self, candidate: sqlite3.Row) -> tuple[ValidatedArtifact, str]:
         try:
             artifact = load_validated_artifact(candidate["investigation_id"], local_root=self._local_root)
-            with open_candidate_workspace(artifact.files, revision=artifact.revision, stable_widgets=artifact.general) as workspace:
+            with open_candidate_workspace(artifact.files, revision=artifact.revision, profile=artifact.profile) as workspace:
                 if artifact.digest != candidate["candidate_digest"] or workspace_digest(workspace.path) != artifact.digest:
                     raise ReviewError("The candidate no longer matches the validated report digest.")
                 return artifact, workspace.diff

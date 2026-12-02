@@ -8,7 +8,7 @@ from repair.previews import PreviewError, open_candidate_preview
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--investigation-id", required=True, help="The run ID from the validated AI demo.")
+    parser.add_argument("--investigation-id", required=True, help="The run ID of a validated AI investigation.")
     args = parser.parse_args()
     try:
         with open_candidate_preview(args.investigation_id) as preview:

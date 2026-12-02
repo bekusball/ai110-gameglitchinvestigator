@@ -59,12 +59,21 @@ class VerificationStore:
             row = db.execute("""SELECT p.id, p.status, p.ready_at, p.expires_at,
                     CASE WHEN p.status = 'ready' AND p.expires_at > ?
                          THEN p.password END AS password,
-                    f.verdict
+                    f.verdict, d.decision
                 FROM reports AS r
                 LEFT JOIN candidate_previews AS p ON p.id = (
                     SELECT id FROM candidate_previews WHERE report_id = r.id ORDER BY rowid DESC LIMIT 1
                 )
                 LEFT JOIN candidate_feedback AS f ON f.report_id = r.id
+                LEFT JOIN candidate_reviews AS d ON d.report_id = r.id
+                    AND d.candidate_digest = f.candidate_digest AND f.verdict = 'resolved'
+                    AND EXISTS (
+                        SELECT 1 FROM repair_jobs AS j
+                        JOIN repair_attempts AS a
+                            ON a.report_id = j.report_id AND a.number = j.attempt_number
+                        WHERE j.report_id = r.id AND j.status = 'validated' AND a.status = 'succeeded'
+                            AND a.candidate_digest = f.candidate_digest
+                    )
                 WHERE r.id = ? AND r.owner_id = ?""", (self._clock(), report_id, owner_id)).fetchone()
         return dict(row) if row else None
 

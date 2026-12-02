@@ -1,4 +1,4 @@
-"""Validate an exact candidate against the pinned reversed-hint baseline."""
+"""Validate the same reported behavior on the baseline and the candidate."""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
@@ -11,6 +11,7 @@ import stat
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
+from repair.profiles import RepairProfile
 from repair.runner import CheckResult, CheckSet, ORDINARY_TEST_PATHS, TRUSTED_HINT_PATH, run_candidate
 from repair.workspaces import BASELINE_REVISION, REGRESSION_PATH, CandidateWorkspace, WorkspaceError, open_candidate_workspace
 
@@ -20,10 +21,26 @@ _ORDINARY_COUNT = 190
 _HINT_TEST = f"{TRUSTED_HINT_PATH}::test_bug_001_hint_points_toward_secret"
 _HINT_IDS = {f"{_HINT_TEST}[91-90-HIGHER]", f"{_HINT_TEST}[50-90-LOWER]"}
 _TEST_INPUTS = {
-    "ordinary": ORDINARY_TEST_PATHS,
-    "trusted_hint": (TRUSTED_HINT_PATH,),
-    "regression": (REGRESSION_PATH,),
+    CheckSet.ORDINARY: ORDINARY_TEST_PATHS,
+    CheckSet.TRUSTED_HINT: (TRUSTED_HINT_PATH,),
+    CheckSet.REGRESSION: (REGRESSION_PATH,),
 }
+_PROFILE_CHECKS = {
+    RepairProfile.HINT_DEMO: (CheckSet.ORDINARY, CheckSet.TRUSTED_HINT, CheckSet.REGRESSION),
+    RepairProfile.PLAYER_REPORT: (CheckSet.ORDINARY, CheckSet.REGRESSION),
+}
+
+
+def _expected_exit(check: CheckSet, side: str) -> int:
+    return int(side == "baseline" and check is not CheckSet.ORDINARY)
+
+
+def required_check_exits(profile: RepairProfile) -> dict[str, int]:
+    """Identify the required runs and exit codes in saved evidence."""
+    return {
+        f"{side}.{check.value}": _expected_exit(check, side)
+        for side in ("baseline", "candidate") for check in _PROFILE_CHECKS[profile]
+    }
 
 
 class ValidationError(ValueError):
@@ -117,7 +134,7 @@ def workspace_digest(root: Path) -> str:
 
 def matches_validated_candidate(evidence: ValidationEvidence, workspace: CandidateWorkspace, *, image_id: str) -> bool:
     """Check a rebuilt artifact against a host-owned validation record."""
-    if (evidence.verdict != "validated" or evidence.schema_version not in (1, 2)
+    if (evidence.verdict != "validated" or evidence.schema_version not in tuple(RepairProfile)
             or evidence.revision != workspace.revision or evidence.image_id != image_id):
         return False
     try:
@@ -134,7 +151,7 @@ def _run_check(workspace: CandidateWorkspace, check: CheckSet, side: str, image_
     if result.status == "exited" and result.image_id != image_id:
         raise ValidationError(f"{label}: the runner image changed during validation.")
     try:
-        return _check_cases(result, expected_exit=int(side == "baseline" and check is not CheckSet.ORDINARY))
+        return _check_cases(result, expected_exit=_expected_exit(check, side))
     except ValidationError as error:
         raise ValidationError(f"{label}: {error}") from error
 
@@ -161,17 +178,17 @@ def _save(evidence: ValidationEvidence, directory: Path) -> Path:
 
 def validate_candidate(
     replacements: Mapping[str, str], *, evidence_dir: Path = DEFAULT_EVIDENCE_DIR, image_id: str | None = None,
-    general: bool = False,
+    profile: RepairProfile = RepairProfile.HINT_DEMO,
 ) -> tuple[ValidationEvidence, Path]:
-    """Run the BUG-001 gate and record the verdict outside the workspaces."""
+    """Run the chosen repair checks and save their verdict outside the workspaces."""
     created_at = datetime.now(timezone.utc).isoformat()
     run_id = uuid4().hex
     image_id = os.environ.get("GGI_RUNNER_IMAGE_ID", "").strip() if image_id is None else image_id
     checks = {}
     test_digests = {}
     baseline_digest = candidate_digest = reason = None
-    inputs = {name: paths for name, paths in _TEST_INPUTS.items() if not general or name != "trusted_hint"}
-    check_sets = (CheckSet.ORDINARY, CheckSet.REGRESSION) if general else tuple(CheckSet)
+    check_sets = _PROFILE_CHECKS[profile]
+    inputs = {check.value: _TEST_INPUTS[check] for check in check_sets}
     try:
         if not isinstance(replacements, Mapping):
             raise ValidationError("Candidate replacements must be supplied as a mapping.")
@@ -179,10 +196,9 @@ def validate_candidate(
         regression = edits.get(REGRESSION_PATH)
         if not isinstance(regression, str) or not regression.strip():
             raise ValidationError("A new regression test is required.")
-        options = {"stable_widgets": True} if general else {}
         with (
-            open_candidate_workspace({REGRESSION_PATH: regression}, **options) as baseline,
-            open_candidate_workspace(edits, **options) as candidate,
+            open_candidate_workspace({REGRESSION_PATH: regression}, profile=profile) as baseline,
+            open_candidate_workspace(edits, profile=profile) as candidate,
         ):
             if baseline.revision != BASELINE_REVISION or candidate.revision != BASELINE_REVISION:
                 raise ValidationError("Both workspaces must use the pinned baseline revision.")
@@ -200,7 +216,7 @@ def validate_candidate(
     except (OSError, WorkspaceError, ValidationError) as error:
         reason = str(error)
     evidence = ValidationEvidence(
-        schema_version=2 if general else 1, run_id=run_id, created_at=created_at, revision=BASELINE_REVISION, image_id=image_id,
+        schema_version=profile.value, run_id=run_id, created_at=created_at, revision=BASELINE_REVISION, image_id=image_id,
         verdict="validated" if reason is None else "rejected", reason=reason,
         baseline_digest=baseline_digest, candidate_digest=candidate_digest, test_digests=test_digests, checks=checks,
     )

@@ -19,8 +19,9 @@ from time import monotonic, sleep, time
 from uuid import uuid4
 
 from repair.ai_provider import ProposalError, _unique_object, parse_proposal
-from repair.runner import CheckSet, RunnerError, _Docker, _IMAGE_ID, _readonly_bind
-from repair.validation import ValidationError, workspace_digest
+from repair.profiles import RepairProfile
+from repair.runner import RunnerError, _Docker, _IMAGE_ID, _readonly_bind
+from repair.validation import ValidationError, required_check_exits, workspace_digest
 from repair.workspaces import BASELINE_REVISION, WorkspaceError, open_candidate_workspace
 
 
@@ -34,10 +35,6 @@ _DIGEST = re.compile(r"[0-9a-f]{64}")
 _BCRYPT = re.compile(rb"\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}")
 _MAX_RECORD_BYTES = 2 * 1024 * 1024
 _SCRATCH = "/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777"
-_EXPECTED_EXITS = {
-    f"{side}.{check.value}": int(side == "baseline" and check is not CheckSet.ORDINARY)
-    for side in ("baseline", "candidate") for check in CheckSet
-}
 
 
 class PreviewError(RuntimeError):
@@ -51,7 +48,7 @@ class ValidatedArtifact:
     digest: str
     files: dict[str, str]
     checks: dict[str, dict]
-    general: bool = False
+    profile: RepairProfile
 
 
 @dataclass(frozen=True)
@@ -83,7 +80,8 @@ def _read_record(path: Path) -> dict:
         if len(raw) > _MAX_RECORD_BYTES:
             raise ValueError
         record = json.loads(raw, object_pairs_hook=_unique_object)
-        if not isinstance(record, dict) or type(record.get("schema_version")) is not int or record["schema_version"] not in (1, 2):
+        if (not isinstance(record, dict) or type(record.get("schema_version")) is not int
+                or record["schema_version"] not in tuple(RepairProfile)):
             raise ValueError
     except (OSError, ValueError, RecursionError):
         raise PreviewError(f"Could not read local {path.parent.name} evidence for {path.stem}.") from None
@@ -93,12 +91,12 @@ def _read_record(path: Path) -> dict:
 def load_validated_artifact(run_id: str, *, local_root: Path = DEFAULT_LOCAL_ROOT) -> ValidatedArtifact:
     """Load the pinned source identity and replacements from the linked local records."""
     if _RUN_ID.fullmatch(run_id) is None:
-        raise PreviewError("Use the 32-character investigation ID printed by the AI demo.")
+        raise PreviewError("Use the 32-character ID of a saved investigation.")
     local_root = local_root.absolute()
     investigation = _read_record(local_root / "ai-investigations" / f"{run_id}.json")
     if investigation.get("run_id") != run_id or investigation.get("status") != "validated":
         raise PreviewError("The investigation must have reached a validated result.")
-    general = investigation["schema_version"] == 2
+    profile = RepairProfile(investigation["schema_version"])
     if investigation.get("revision") != BASELINE_REVISION:
         raise PreviewError("The investigation does not use the pinned game revision.")
     image_id = investigation.get("image_id")
@@ -116,8 +114,7 @@ def load_validated_artifact(run_id: str, *, local_root: Path = DEFAULT_LOCAL_ROO
             or validation.get("revision") != BASELINE_REVISION or validation.get("image_id") != image_id):
         raise PreviewError("The investigation needs matching successful validation evidence.")
     checks = validation.get("checks")
-    expected_exits = {name: code for name, code in _EXPECTED_EXITS.items()
-                      if not general or not name.endswith(".trusted_hint")}
+    expected_exits = required_check_exits(profile)
     if not isinstance(checks, dict) or checks.keys() != expected_exits.keys() or any(
         not isinstance(checks[name], dict) or checks[name].get("status") != "exited"
         or checks[name].get("image_id") != image_id or type(checks[name].get("exit_code")) is not int
@@ -128,18 +125,18 @@ def load_validated_artifact(run_id: str, *, local_root: Path = DEFAULT_LOCAL_ROO
     digest = validation.get("candidate_digest")
     if not isinstance(digest, str) or _DIGEST.fullmatch(digest) is None:
         raise PreviewError("The validation record is missing the candidate digest.")
-    if general and investigation.get("candidate_digest") != digest:
+    if profile is RepairProfile.PLAYER_REPORT and investigation.get("candidate_digest") != digest:
         raise PreviewError("The investigation and validation candidate digests differ.")
     proposal = investigation.get("proposal")
     if not isinstance(proposal, dict) or proposal.keys() != {"finding", "files"}:
         raise PreviewError("The investigation is missing its saved candidate files.")
     try:
         files = parse_proposal(json.dumps({"disposition": "supported", **proposal}, ensure_ascii=False),
-                               general=general).files
+                               profile=profile).files
     except (ProposalError, RecursionError):
         raise PreviewError("The saved candidate files do not meet the proposal contract.") from None
     assert files is not None
-    return ValidatedArtifact(BASELINE_REVISION, image_id, digest, files, checks, general)
+    return ValidatedArtifact(BASELINE_REVISION, image_id, digest, files, checks, profile)
 
 
 def _check_engine(docker: _Docker, candidate_image: str, gateway_image: str) -> None:
@@ -296,7 +293,7 @@ def open_candidate_preview(
                 resources.callback(_remove_session_directory, directory)
             workspace = resources.enter_context(open_candidate_workspace(
                 artifact.files, revision=artifact.revision, temp_parent=directory,
-                stable_widgets=artifact.general,
+                profile=artifact.profile,
             ))
             if workspace_digest(workspace.path) != artifact.digest:
                 raise PreviewError("The rebuilt candidate no longer matches the validated digest.")

@@ -1,4 +1,4 @@
-"""Run the opt-in synthetic hint investigation and keep local evidence."""
+"""Generate, validate, and record one AI repair attempt."""
 
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -13,8 +13,9 @@ from uuid import uuid4
 from repair.diagnostics import GAME_SOURCE_FILES
 
 from repair.ai_provider import MODEL, Proposal, ProposalError, ProviderError, ProviderReply, parse_proposal
+from repair.profiles import RepairProfile
 from repair.runner import CheckSet, run_candidate
-from repair.validation import ValidationError, validate_candidate
+from repair.validation import DEFAULT_EVIDENCE_DIR, ValidationError, validate_candidate
 from repair.workspaces import BASELINE_REVISION, CandidateWorkspace, WorkspaceError, open_candidate_workspace
 
 
@@ -52,7 +53,7 @@ SYNTHETIC_HINT_REPORT = HintReport(
 )
 
 
-class HintProvider(Protocol):
+class RepairProvider(Protocol):
     def check_configuration(self) -> None: ...
     def propose(self, inputs: dict[str, object]) -> ProviderReply: ...
 
@@ -74,14 +75,14 @@ class InvestigationRecord:
     candidate_digest: str | None = None
 
 
-def _supported_report(report: HintReport) -> bool:
+def _supports_hint_report(report: HintReport) -> bool:
     return any(
         item.comparison in _REVERSED and item.displayed_hint == _REVERSED[item.comparison]
         for item in report.observations
     )
 
 
-def _preflight(baseline: CandidateWorkspace, image_id: str) -> None:
+def _preflight_hint_baseline(baseline: CandidateWorkspace, image_id: str) -> None:
     # A healthy engine alone cannot tell us whether the image has the reporter
     # or whether the read-only workspace can actually be mounted.
     result = run_candidate(baseline, CheckSet.TRUSTED_HINT, collect_report=True, image_id=image_id)
@@ -110,10 +111,10 @@ def _save(record: InvestigationRecord, directory: Path) -> Path:
 
 
 def run_investigation(
-    report: HintReport | GameReport, provider: HintProvider, *, evidence_dir: Path = DEFAULT_INVESTIGATION_DIR,
+    report: HintReport | GameReport, provider: RepairProvider, *, evidence_dir: Path = DEFAULT_INVESTIGATION_DIR,
     validation_dir: Path | None = None, before_request: Callable[[], bool] | None = None,
 ) -> tuple[InvestigationRecord, Path]:
-    """Propose and validate a repair from bounded, trusted hint observations."""
+    """Propose and validate a repair for a player report or the standalone hint demo."""
     run_id = uuid4().hex
     created_at = datetime.now(timezone.utc).isoformat()
     image_id = os.environ.get("GGI_RUNNER_IMAGE_ID", "").strip()
@@ -124,25 +125,25 @@ def run_investigation(
     proposal = None
     evidence_path = None
     candidate_digest = None
-    general = isinstance(report, GameReport)
+    player_report = isinstance(report, GameReport)
+    profile = RepairProfile.PLAYER_REPORT if player_report else RepairProfile.HINT_DEMO
     try:
-        if isinstance(report, HintReport) and not _supported_report(report):
+        if isinstance(report, HintReport) and not _supports_hint_report(report):
             status = "unsupported"
             reason = "The observations do not show a reversed hint."
         else:
             provider.check_configuration()
             if not image_id:
-                raise ValidationError("Set GGI_RUNNER_IMAGE_ID to the step 10 validation image ID.")
-            workspace_options = {"stable_widgets": True} if general else {}
-            with open_candidate_workspace(**workspace_options) as baseline:
-                paths = GAME_SOURCE_FILES if general else ("logic_utils.py",)
+                raise ValidationError("Set GGI_RUNNER_IMAGE_ID to the candidate runner image ID.")
+            with open_candidate_workspace(profile=profile) as baseline:
+                paths = GAME_SOURCE_FILES if player_report else ("logic_utils.py",)
                 source = {path: (baseline.path / path).read_bytes().decode("utf-8") for path in paths}
-                if general:
+                if player_report:
                     result = run_candidate(baseline, CheckSet.ORDINARY, image_id=image_id)
                     if result.status != "exited" or result.exit_code != 0 or result.image_id != image_id:
                         raise ValidationError(result.reason or "The original game did not pass its preflight checks.")
                 else:
-                    _preflight(baseline, image_id)
+                    _preflight_hint_baseline(baseline, image_id)
             if before_request is not None and not before_request():
                 status = "claim_lost"
                 reason = "The worker no longer owns the report."
@@ -155,16 +156,16 @@ def run_investigation(
                 })
                 response_id = reply.response_id
                 status = "invalid_proposal"
-                proposal = parse_proposal(reply.text, general=general)
+                proposal = parse_proposal(reply.text, profile=profile)
                 if proposal.files is None:
                     status = "unsupported"
                     reason = "The model declined to propose a repair. See the recorded finding."
                 else:
                     status = "validation_rejected"
-                    options = {} if validation_dir is None else {"evidence_dir": validation_dir}
-                    if general:
-                        options["general"] = True
-                    evidence, evidence_path = validate_candidate(proposal.files, image_id=image_id, **options)
+                    evidence, evidence_path = validate_candidate(
+                        proposal.files, image_id=image_id, profile=profile,
+                        evidence_dir=DEFAULT_EVIDENCE_DIR if validation_dir is None else validation_dir,
+                    )
                     status = evidence.verdict if evidence.verdict == "validated" else "validation_rejected"
                     if status == "validated":
                         candidate_digest = evidence.candidate_digest
@@ -175,7 +176,7 @@ def run_investigation(
     except (OSError, UnicodeError, WorkspaceError, ValidationError, ProposalError) as error:
         reason = str(error)
     record = InvestigationRecord(
-        schema_version=2 if general else 1, run_id=run_id, created_at=created_at, revision=BASELINE_REVISION,
+        schema_version=profile.value, run_id=run_id, created_at=created_at, revision=BASELINE_REVISION,
         requested_model=MODEL, image_id=image_id, status=status, reason=reason,
         response_id=response_id, response_model=reply.model if reply else None, proposal=proposal,
         validation_evidence=str(evidence_path) if evidence_path is not None else None,
