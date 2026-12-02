@@ -13,7 +13,7 @@ from repair.diagnostics import capture_snapshot
 from repair.queue_log import queue_event
 
 
-DATABASE_VERSION = 8
+DATABASE_VERSION = 9
 AI_NOTICE_VERSION = 1
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[1] / ".local" / "reports.sqlite3"
 
@@ -155,7 +155,7 @@ class ReportStore:
             ).fetchone() is None:
                 self._create_reports(db)
                 version = 1
-            if version not in (1, 2, 3, 4, 5, 6, 7, DATABASE_VERSION):
+            if version not in (1, 2, 3, 4, 5, 6, 7, 8, DATABASE_VERSION):
                 raise SchemaVersionError("Unsupported report database schema; existing data was not changed")
             if version == 1:
                 self._add_recovery_codes(db)
@@ -176,6 +176,10 @@ class ReportStore:
                 db.execute("ALTER TABLE reports ADD COLUMN ai_notice_version INTEGER NOT NULL DEFAULT 0")
             if version < 8:
                 self._allow_review_before_feedback(db)
+            if version < 9:
+                db.execute("""ALTER TABLE candidate_previews
+                    ADD COLUMN audience TEXT NOT NULL DEFAULT 'player'
+                    CHECK(audience IN ('player', 'developer'))""")
             if version < DATABASE_VERSION:
                 db.execute(f"PRAGMA user_version = {DATABASE_VERSION}")
             db.execute("""SELECT report_id, status, reason, max_attempts, available_at,
@@ -183,7 +187,7 @@ class ReportStore:
             db.execute("""SELECT report_id, number, status, reason, pre_dispatch_retries,
                                  reserved_at, dispatched_at, finished_at, investigation_id,
                                  candidate_digest FROM repair_attempts LIMIT 0""")
-            db.execute("SELECT id, status, ready_at, password FROM candidate_previews LIMIT 0")
+            db.execute("SELECT id, status, ready_at, password, audience FROM candidate_previews LIMIT 0")
             db.execute("SELECT report_id, preview_id, verdict FROM candidate_feedback LIMIT 0")
             db.execute("SELECT report_id, candidate_digest, decision FROM candidate_reviews LIMIT 0")
 

@@ -62,6 +62,7 @@ def test_developer_can_review_and_decide_for_confirmed_candidate(request, record
         db.execute("INSERT INTO candidate_reviews SELECT * FROM saved_reviews")
         db.execute("DROP TABLE saved_reviews")
         db.execute("ALTER TABLE reports DROP COLUMN ai_notice_version")
+        db.execute("ALTER TABLE candidate_previews DROP COLUMN audience")
         db.execute("PRAGMA user_version = 6")
     upgraded = ReportStore(store.path)
     with upgraded._connection(read_only=True) as db:

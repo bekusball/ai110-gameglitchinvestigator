@@ -13,13 +13,14 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+from time import time
 from typing import Any
 
 from repair import storage
 from repair.diagnostics import matches_pinned_game, read_source_identity
 from repair.previews import DEFAULT_LOCAL_ROOT, PreviewError, ValidatedArtifact, load_validated_artifact
 from repair.validation import ValidationError, workspace_digest
-from repair.verification import CURRENT_CANDIDATE
+from repair.verification import CURRENT_CANDIDATE, enqueue_preview, request_preview_stop
 from repair.workspaces import WorkspaceError, open_candidate_workspace
 
 
@@ -118,7 +119,7 @@ class DeveloperReportService:
                 db.execute("PRAGMA foreign_keys = ON")
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 version = db.execute("PRAGMA user_version").fetchone()[0]
-                if version not in (2, 3, 4, 5, 6, 7, storage.DATABASE_VERSION):
+                if version not in (2, 3, 4, 5, 6, 7, 8, storage.DATABASE_VERSION):
                     raise storage.SchemaVersionError("Unsupported report database schema; no migration was performed.")
                 yield db, version
         except (sqlite3.Error, OSError):
@@ -165,6 +166,35 @@ class DeveloperReportService:
                               diff=diff, checks=_check_summary(artifact.checks))
             result["candidate"] = review
         return result
+
+    def start_preview(self, key: str | None, report_id: str, *, expected_digest: str) -> None:
+        with self._connection(key) as (db, version):
+            _require_developer_previews(version)
+            candidate = _review_candidate(db, version, report_id)
+            _check_candidate(candidate, expected_digest)
+        assert candidate is not None
+        self._load_review_artifact(candidate)
+        with self._connection(key, write=True) as (db, version):
+            _require_developer_previews(version)
+            enqueue_preview(db, report_id, now=time(), expected_digest=expected_digest)
+
+    def preview_state(self, key: str | None, report_id: str) -> dict[str, Any] | None:
+        with self._connection(key) as (db, version):
+            _require_developer_previews(version)
+            preview = db.execute(f"""SELECT p.id, p.status, p.expires_at,
+                    CASE WHEN p.status = 'ready' AND p.expires_at > ? THEN p.password END AS password
+                FROM candidate_previews AS p
+                WHERE p.report_id = ? AND p.audience = 'developer' AND EXISTS (
+                    SELECT 1 {CURRENT_CANDIDATE} AND r.id = p.report_id
+                        AND a.number = p.attempt_number AND a.candidate_digest = p.candidate_digest
+                )
+                ORDER BY p.rowid DESC LIMIT 1""", (time(), report_id)).fetchone()
+            return dict(preview) if preview else None
+
+    def stop_preview(self, key: str | None, report_id: str, preview_id: str) -> None:
+        with self._connection(key, write=True) as (db, version):
+            _require_developer_previews(version)
+            request_preview_stop(db, report_id, preview_id)
 
     def _load_review_artifact(self, candidate: sqlite3.Row) -> tuple[ValidatedArtifact, str]:
         try:
@@ -231,12 +261,22 @@ def _review_candidate(db: sqlite3.Connection, version: int, report_id: str) -> s
     ) SELECT c.*, {feedback_columns}, {review_columns} FROM c {feedback} {review}""", (report_id,)).fetchone()
 
 
-def _decision_result(candidate: sqlite3.Row | None, decision: str,
-                     expected_digest: str | None) -> dict[str, Any] | None:
+def _require_developer_previews(version: int) -> None:
+    if version < 9:
+        raise ReviewError("Start the game or worker first to upgrade the report database.")
+
+
+def _check_candidate(candidate: sqlite3.Row | None, expected_digest: str | None) -> None:
     if candidate is None:
-        raise ReviewError("Developer decisions require a validated candidate.")
+        raise ReviewError("A validated candidate is required.")
     if expected_digest is not None and candidate["candidate_digest"] != expected_digest:
         raise ReviewError("This report's validated candidate has changed. Review it again.")
+
+
+def _decision_result(candidate: sqlite3.Row | None, decision: str,
+                     expected_digest: str | None) -> dict[str, Any] | None:
+    _check_candidate(candidate, expected_digest)
+    assert candidate is not None
     if candidate["decision"] is None:
         return None
     if candidate["decision"] != decision:

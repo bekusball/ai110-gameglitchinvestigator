@@ -30,6 +30,47 @@ class PreviewRequest:
     expires_at: float
 
 
+def enqueue_preview(db, report_id: str, *, now: float, owner_id: str | None = None,
+                    expected_digest: str | None = None) -> None:
+    """Reserve the shared preview slot within an authenticated write transaction."""
+    audience = "developer" if owner_id is None else "player"
+    owner_filter = "" if owner_id is None else " AND r.owner_id = ?"
+    params = (report_id,) if owner_id is None else (report_id, owner_id)
+    candidate = db.execute(f"""SELECT a.number, a.candidate_digest {CURRENT_CANDIDATE}
+        AND r.id = ?{owner_filter}""", params).fetchone()
+    if candidate is None:
+        raise VerificationError("No validated candidate is available for this report.")
+    if expected_digest is not None and candidate["candidate_digest"] != expected_digest:
+        raise VerificationError("This report's validated candidate has changed. Review it again.")
+    if audience == "player" and db.execute(
+        "SELECT 1 FROM candidate_feedback WHERE report_id = ?", (report_id,),
+    ).fetchone():
+        raise VerificationError("Feedback has already been saved for this candidate.")
+    active = db.execute(
+        f"SELECT report_id, audience, candidate_digest FROM candidate_previews WHERE status IN {_ACTIVE}",
+    ).fetchone()
+    if active is not None:
+        if tuple(active) == (report_id, audience, candidate["candidate_digest"]):
+            return
+        raise VerificationError("A preview is already in use. Try again once it closes.")
+    db.execute("""INSERT INTO candidate_previews
+        (id, report_id, attempt_number, candidate_digest, status, created_at, audience)
+        VALUES (?, ?, ?, ?, 'queued', ?, ?)""",
+        (uuid4().hex, report_id, candidate["number"], candidate["candidate_digest"], now, audience))
+
+
+def request_preview_stop(db, report_id: str, preview_id: str, *, owner_id: str | None = None) -> None:
+    audience = "developer" if owner_id is None else "player"
+    owner_filter = "" if owner_id is None else " AND EXISTS (SELECT 1 FROM reports WHERE id = ? AND owner_id = ?)"
+    params = (preview_id, report_id, audience)
+    if owner_id is not None:
+        params += (report_id, owner_id)
+    db.execute(f"""UPDATE candidate_previews SET password = NULL,
+        status = CASE WHEN status = 'queued' THEN 'closed' ELSE 'stopping' END
+        WHERE id = ? AND report_id = ? AND audience = ? AND status IN ('queued', 'starting', 'ready')
+        {owner_filter}""", params)
+
+
 class VerificationStore:
     def __init__(self, reports: ReportStore, *, clock=time):
         self._reports = reports
@@ -38,21 +79,7 @@ class VerificationStore:
     def start(self, owner_id: str, report_id: str) -> None:
         with self._reports._connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            candidate = db.execute(f"""SELECT a.number, a.candidate_digest {CURRENT_CANDIDATE}
-                AND r.id = ? AND r.owner_id = ?""", (report_id, owner_id)).fetchone()
-            if candidate is None:
-                raise VerificationError("No validated candidate is available for this report.")
-            if db.execute("SELECT 1 FROM candidate_feedback WHERE report_id = ?", (report_id,)).fetchone():
-                raise VerificationError("Feedback has already been saved for this candidate.")
-            active = db.execute(f"SELECT report_id FROM candidate_previews WHERE status IN {_ACTIVE}").fetchone()
-            if active is not None:
-                if active["report_id"] == report_id:
-                    return
-                raise VerificationError("A preview is already in use. Try again once it closes.")
-            db.execute("""INSERT INTO candidate_previews
-                (id, report_id, attempt_number, candidate_digest, status, created_at)
-                VALUES (?, ?, ?, ?, 'queued', ?)""",
-                (uuid4().hex, report_id, candidate["number"], candidate["candidate_digest"], self._clock()))
+            enqueue_preview(db, report_id, now=self._clock(), owner_id=owner_id)
 
     def player_state(self, owner_id: str, report_id: str) -> dict | None:
         with self._reports._connection(read_only=True) as db:
@@ -62,7 +89,8 @@ class VerificationStore:
                     f.verdict, d.decision
                 FROM reports AS r
                 LEFT JOIN candidate_previews AS p ON p.id = (
-                    SELECT id FROM candidate_previews WHERE report_id = r.id ORDER BY rowid DESC LIMIT 1
+                    SELECT id FROM candidate_previews WHERE report_id = r.id AND audience = 'player'
+                    ORDER BY rowid DESC LIMIT 1
                 )
                 LEFT JOIN candidate_feedback AS f ON f.report_id = r.id
                 LEFT JOIN candidate_reviews AS d ON d.report_id = r.id
@@ -80,11 +108,7 @@ class VerificationStore:
 
     def stop(self, owner_id: str, report_id: str, preview_id: str) -> None:
         with self._reports._connection() as db:
-            db.execute("""UPDATE candidate_previews SET password = NULL,
-                status = CASE WHEN status = 'queued' THEN 'closed' ELSE 'stopping' END
-                WHERE id = ? AND report_id = ? AND status IN ('queued', 'starting', 'ready')
-                  AND EXISTS (SELECT 1 FROM reports WHERE id = ? AND owner_id = ?)""",
-                (preview_id, report_id, report_id, owner_id))
+            request_preview_stop(db, report_id, preview_id, owner_id=owner_id)
 
     def save_feedback(self, owner_id: str, report_id: str, preview_id: str, verdict: str) -> None:
         if verdict not in {"resolved", "still_broken"}:
@@ -92,7 +116,7 @@ class VerificationStore:
         with self._reports._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             preview = db.execute(f"""SELECT p.candidate_digest FROM candidate_previews AS p
-                WHERE p.id = ? AND p.ready_at IS NOT NULL AND EXISTS (
+                WHERE p.id = ? AND p.audience = 'player' AND p.ready_at IS NOT NULL AND EXISTS (
                     SELECT 1 {CURRENT_CANDIDATE} AND r.id = p.report_id AND a.number = p.attempt_number
                     AND a.candidate_digest = p.candidate_digest AND r.id = ? AND r.owner_id = ?
                 )""", (preview_id, report_id, owner_id)).fetchone()
@@ -107,7 +131,8 @@ class VerificationStore:
             # Discard a newer queued request if feedback was submitted from an earlier session.
             db.execute("""UPDATE candidate_previews SET password = NULL,
                 status = CASE WHEN status = 'queued' THEN 'closed' ELSE 'stopping' END
-                WHERE report_id = ? AND status IN ('queued', 'starting', 'ready')""", (report_id,))
+                WHERE report_id = ? AND audience = 'player'
+                    AND status IN ('queued', 'starting', 'ready')""", (report_id,))
             db.execute("""INSERT INTO candidate_feedback (report_id, preview_id, candidate_digest, verdict, created_at)
                 VALUES (?, ?, ?, ?, ?)""", (report_id, preview_id, preview["candidate_digest"], verdict, self._clock()))
 

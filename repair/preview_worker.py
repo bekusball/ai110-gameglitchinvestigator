@@ -1,4 +1,4 @@
-"""Run one owner-requested preview in the local worker."""
+"""Run one queued private preview in the local worker."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager

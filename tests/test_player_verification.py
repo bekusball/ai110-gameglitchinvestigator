@@ -2,11 +2,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Event
 
+import pytest
+
 from repair import preview_worker
+from repair.developer import DeveloperReportService, InvalidDeveloperKeyError, ReviewError, initialize_developer_key
 from repair.jobs import RepairQueue
-from repair.previews import PREVIEW_URL, PreviewSession
-from repair.verification import VerificationStore
-from repair_test_support import player_reports, ready_state, snapshot, wait_for
+from repair.previews import PREVIEW_URL, PreviewSession, load_validated_artifact
+from repair.verification import VerificationError, VerificationStore
+from repair_test_support import RUN_ID, player_reports, ready_state, records, snapshot, verified_records, wait_for
 
 DIGEST = "b" * 64
 
@@ -65,3 +68,53 @@ def test_worker_wipes_credentials_and_reconciles_only_recorded_preview(player_re
     preview_worker.reconcile_previews(verification)
     assert removed == [request.id]
     assert service.preview_state(owner, report_id)["password"] is None
+
+
+def test_developer_preview_is_private_and_respects_the_shared_slot(player_reports, verified_records):
+    store, service, owner = player_reports
+    report_id = submit(service, owner)
+    artifact = load_validated_artifact(RUN_ID, local_root=verified_records)
+    queue = RepairQueue(store)
+    claim = queue.claim_next()
+    assert claim and queue.dispatch(claim)
+    assert queue.finish(claim, "validated", investigation_id=RUN_ID, candidate_digest=artifact.digest)
+
+    credential_path = verified_records / "developer-key.json"
+    key = initialize_developer_key(credential_path)
+    inbox = DeveloperReportService(store.path, credential_path=credential_path, local_root=verified_records)
+    with pytest.raises(InvalidDeveloperKeyError):
+        inbox.start_preview(owner, report_id, expected_digest=artifact.digest)
+    with pytest.raises(ReviewError, match="changed"):
+        inbox.start_preview(key, report_id, expected_digest="f" * 64)
+
+    previews = VerificationStore(store)
+    service.start_preview(owner, report_id)
+    player_request = previews.claim()
+    assert player_request and previews.ready(player_request.id, "player-password")
+    assert inbox.preview_state(key, report_id) is None
+    with pytest.raises(VerificationError, match="already in use"):
+        inbox.start_preview(key, report_id, expected_digest=artifact.digest)
+    inbox.stop_preview(key, report_id, player_request.id)
+    assert service.preview_state(owner, report_id)["password"] == "player-password"
+    service.stop_preview(owner, report_id, player_request.id)
+    previews.finish(player_request.id, "closed")
+
+    inbox.start_preview(key, report_id, expected_digest=artifact.digest)
+    inbox.start_preview(key, report_id, expected_digest=artifact.digest)
+    request = previews.claim()
+    assert request and request.candidate_digest == artifact.digest and request.id != player_request.id
+    assert previews.ready(request.id, "developer-password")
+    assert inbox.preview_state(key, report_id)["password"] == "developer-password"
+    with pytest.raises(InvalidDeveloperKeyError):
+        inbox.preview_state(owner, report_id)
+    assert service.preview_state(owner, report_id)["password"] is None
+    assert service.preview_state(owner, report_id)["id"] == player_request.id
+    with pytest.raises(VerificationError, match="Open this report"):
+        service.save_feedback(owner, report_id, request.id, "resolved")
+    service.stop_preview(owner, report_id, request.id)
+    assert previews.status(request.id) == "ready"
+    with pytest.raises(InvalidDeveloperKeyError):
+        inbox.stop_preview(owner, report_id, request.id)
+    inbox.stop_preview(key, report_id, request.id)
+    assert previews.status(request.id) == "stopping"
+    assert inbox.preview_state(key, report_id)["password"] is None
