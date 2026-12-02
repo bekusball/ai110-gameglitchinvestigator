@@ -67,6 +67,7 @@ class VerificationStore:
                 LEFT JOIN candidate_feedback AS f ON f.report_id = r.id
                 LEFT JOIN candidate_reviews AS d ON d.report_id = r.id
                     AND d.candidate_digest = f.candidate_digest AND f.verdict = 'resolved'
+                    AND d.decision = 'approved'
                     AND EXISTS (
                         SELECT 1 FROM repair_jobs AS j
                         JOIN repair_attempts AS a

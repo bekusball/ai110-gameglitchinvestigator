@@ -118,7 +118,7 @@ class DeveloperReportService:
                 db.execute("PRAGMA foreign_keys = ON")
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 version = db.execute("PRAGMA user_version").fetchone()[0]
-                if version not in (2, 3, 4, 5, 6, storage.DATABASE_VERSION):
+                if version not in (2, 3, 4, 5, 6, 7, storage.DATABASE_VERSION):
                     raise storage.SchemaVersionError("Unsupported report database schema; no migration was performed.")
                 yield db, version
         except (sqlite3.Error, OSError):
@@ -176,7 +176,8 @@ class DeveloperReportService:
         except (OSError, PreviewError, WorkspaceError, ValidationError) as error:
             raise ReviewError(f"Candidate evidence is unavailable. {error}") from None
 
-    def record_decision(self, key: str | None, report_id: str, decision: str) -> dict[str, Any]:
+    def record_decision(self, key: str | None, report_id: str, decision: str, *,
+                        expected_digest: str | None = None) -> dict[str, Any]:
         with self._connection(key) as (db, version):
             if not isinstance(report_id, str) or not report_id.strip() or len(report_id) > 128:
                 raise ReviewError("Report unavailable.")
@@ -184,9 +185,11 @@ class DeveloperReportService:
             if decision not in ("approved", "rejected"):
                 raise ReviewError("Invalid review decision.")
             candidate = _review_candidate(db, version, report_id)
-            previous = _decision_result(candidate, decision)
+            previous = _decision_result(candidate, decision, expected_digest)
             if previous is not None:
                 return previous
+            if version < 8:
+                raise ReviewError("Start the game or worker first to upgrade the report database.")
         assert candidate is not None
         artifact, _ = self._load_review_artifact(candidate)
         try:
@@ -199,13 +202,13 @@ class DeveloperReportService:
             raise ReviewError("Could not verify the current game source.") from None
         with self._connection(key, write=True) as (db, version):
             current = _review_candidate(db, version, report_id)
-            previous = _decision_result(current, decision)
+            previous = _decision_result(current, decision, expected_digest)
             if previous is not None:
                 return previous
             assert current is not None
-            fields = ("investigation_id", "candidate_digest", "preview_id")
+            fields = ("investigation_id", "candidate_digest")
             if any(current[field] != candidate[field] for field in fields):
-                raise ReviewError("This report's verified candidate has changed. Review it again.")
+                raise ReviewError("This report's validated candidate has changed. Review it again.")
             created_at = storage._utc_now()
             db.execute("""INSERT INTO candidate_reviews(report_id, candidate_digest, decision, created_at)
                 VALUES (?, ?, ?, ?)""", (report_id, artifact.digest, decision, created_at))
@@ -228,9 +231,12 @@ def _review_candidate(db: sqlite3.Connection, version: int, report_id: str) -> s
     ) SELECT c.*, {feedback_columns}, {review_columns} FROM c {feedback} {review}""", (report_id,)).fetchone()
 
 
-def _decision_result(candidate: sqlite3.Row | None, decision: str) -> dict[str, Any] | None:
-    if candidate is None or candidate["feedback"] != "resolved":
-        raise ReviewError("A player must confirm this validated candidate before developer review.")
+def _decision_result(candidate: sqlite3.Row | None, decision: str,
+                     expected_digest: str | None) -> dict[str, Any] | None:
+    if candidate is None:
+        raise ReviewError("Developer decisions require a validated candidate.")
+    if expected_digest is not None and candidate["candidate_digest"] != expected_digest:
+        raise ReviewError("This report's validated candidate has changed. Review it again.")
     if candidate["decision"] is None:
         return None
     if candidate["decision"] != decision:

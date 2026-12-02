@@ -21,7 +21,7 @@ def main(argv: list[str] | None = None) -> int:
     show = commands.add_parser("show", help="Read one report and its diagnostic snapshot.")
     show.add_argument("report_id", help="The report ID from the inbox.")
     for action in ("approve", "reject"):
-        command = commands.add_parser(action, help=f"Record a decision to {action} a player-confirmed candidate.")
+        command = commands.add_parser(action, help=f"Record a decision to {action} a validated candidate.")
         command.add_argument("report_id", help="The report ID from the inbox.")
     args = parser.parse_args(argv)
 

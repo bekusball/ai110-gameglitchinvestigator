@@ -13,7 +13,7 @@ from repair.diagnostics import capture_snapshot
 from repair.queue_log import queue_event
 
 
-DATABASE_VERSION = 7
+DATABASE_VERSION = 8
 AI_NOTICE_VERSION = 1
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[1] / ".local" / "reports.sqlite3"
 
@@ -155,7 +155,7 @@ class ReportStore:
             ).fetchone() is None:
                 self._create_reports(db)
                 version = 1
-            if version not in (1, 2, 3, 4, 5, 6, DATABASE_VERSION):
+            if version not in (1, 2, 3, 4, 5, 6, 7, DATABASE_VERSION):
                 raise SchemaVersionError("Unsupported report database schema; existing data was not changed")
             if version == 1:
                 self._add_recovery_codes(db)
@@ -174,6 +174,8 @@ class ReportStore:
                 self._add_developer_reviews(db)
             if version < 7:
                 db.execute("ALTER TABLE reports ADD COLUMN ai_notice_version INTEGER NOT NULL DEFAULT 0")
+            if version < 8:
+                self._allow_review_before_feedback(db)
             if version < DATABASE_VERSION:
                 db.execute(f"PRAGMA user_version = {DATABASE_VERSION}")
             db.execute("""SELECT report_id, status, reason, max_attempts, available_at,
@@ -301,6 +303,19 @@ class ReportStore:
             decision TEXT NOT NULL CHECK(decision IN ('approved', 'rejected')),
             created_at TEXT NOT NULL
         )""")
+
+    @staticmethod
+    def _allow_review_before_feedback(db):
+        db.execute("ALTER TABLE candidate_reviews RENAME TO old_candidate_reviews")
+        db.execute("""CREATE TABLE candidate_reviews (
+            report_id TEXT PRIMARY KEY NOT NULL REFERENCES reports(id),
+            candidate_digest TEXT NOT NULL,
+            decision TEXT NOT NULL CHECK(decision IN ('approved', 'rejected')),
+            created_at TEXT NOT NULL
+        )""")
+        db.execute("""INSERT INTO candidate_reviews (report_id, candidate_digest, decision, created_at)
+            SELECT report_id, candidate_digest, decision, created_at FROM old_candidate_reviews""")
+        db.execute("DROP TABLE old_candidate_reviews")
 
     def create_player(self, *, recovery_code_hash: bytes | None = None) -> dict[str, str]:
         if recovery_code_hash is not None and (
