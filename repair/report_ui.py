@@ -4,6 +4,8 @@ from uuid import uuid4
 
 import streamlit as st
 
+from repair.dashboard import render_dashboard_switch
+
 from repair.diagnostics import capture_snapshot
 from repair.previews import PREVIEW_URL, PREVIEW_USER
 from repair.queue_log import configure_queue_logging
@@ -206,6 +208,7 @@ def _history(code: str | None, *, draft_open: bool) -> None:
 
 
 def render_reporting(state, events) -> None:
+    render_dashboard_switch()
     st.divider()
     if "report_draft" not in st.session_state and st.button("Report a bug"):
         try:

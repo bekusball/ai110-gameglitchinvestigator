@@ -105,9 +105,12 @@ class DeveloperReportService:
         self._credential_path = Path(DEFAULT_CREDENTIAL_PATH if credential_path is None else credential_path)
         self._local_root = local_root
 
+    def authenticate(self, key: str | None) -> None:
+        _authenticate(key, self._credential_path)
+
     @contextmanager
     def _connection(self, key: str | None, *, write: bool = False):
-        _authenticate(key, self._credential_path)
+        self.authenticate(key)
         db = None
         try:
             # as_uri escapes spaces, '#' and '?' in local paths. Do not construct
@@ -134,6 +137,31 @@ class DeveloperReportService:
             rows = db.execute(
                 f"SELECT {columns} FROM {tables} ORDER BY r.created_at DESC, r.id DESC"
             ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_dashboard_reports(self, key: str | None, *, validated_only: bool = True) -> list[dict[str, Any]]:
+        with self._connection(key) as (db, version):
+            columns, tables = _report_selection(version)
+            decision = "NULL AS decision"
+            if version >= 6:
+                tables += """ LEFT JOIN repair_attempts AS a
+                    ON a.report_id = r.id AND a.number = j.attempt_number
+                    LEFT JOIN candidate_reviews AS d
+                    ON d.report_id = r.id AND d.candidate_digest = a.candidate_digest AND j.status = 'validated'"""
+                decision = "d.decision"
+            query = f"SELECT {columns}, {decision} FROM {tables}"
+            if validated_only:
+                query += " WHERE j.status = 'validated'" if version >= 3 else " WHERE 0"
+            rows = db.execute(query + " ORDER BY r.created_at DESC, r.id DESC").fetchall()
+        return [dict(row) for row in rows]
+
+    def dashboard_attempts(self, key: str | None, report_id: str) -> list[dict[str, Any]]:
+        with self._connection(key) as (db, version):
+            if version < 3:
+                return []
+            evidence = ", investigation_id, candidate_digest" if version >= 4 else ""
+            rows = db.execute(f"""SELECT number, status, reason{evidence} FROM repair_attempts
+                WHERE report_id = ? ORDER BY number DESC""", (report_id,)).fetchall()
         return [dict(row) for row in rows]
 
     def get_report(self, key: str | None, report_id: str) -> dict[str, Any] | None:
