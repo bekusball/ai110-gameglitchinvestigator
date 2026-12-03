@@ -9,7 +9,7 @@ from time import monotonic, sleep, time
 
 from repair.previews import DEFAULT_LOCAL_ROOT, PreviewError, cleanup_managed_preview, open_candidate_preview
 from repair.queue_log import queue_event
-from repair.storage import StorageError
+from repair.storage import StorageBusyError, StorageError
 from repair.verification import VerificationStore
 
 
@@ -119,3 +119,18 @@ def reconcile_previews(store: VerificationStore) -> None:
             queue_event("preview.cleanup_pending", preview_id=session_id, reason=str(error))
         else:
             store.finish(session_id, "closed")
+
+
+def run_preview_loop(
+    store: VerificationStore, stop: Event, *, poll_seconds: float, local_root: Path = DEFAULT_LOCAL_ROOT,
+) -> None:
+    """Own preview recovery and one active session until the live worker stops."""
+    while not stop.is_set():
+        try:
+            # Recovery runs only between sessions owned by this loop.
+            reconcile_previews(store)
+            if process_preview(store, local_root=local_root, stop=stop):
+                continue
+        except StorageBusyError:
+            pass
+        stop.wait(poll_seconds)

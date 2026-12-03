@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
+from threading import Event
 
 import pytest
 
@@ -14,7 +15,7 @@ from repair.jobs import RepairQueue
 from repair.runner import CheckResult, CheckSet
 from repair.verification import VerificationStore
 from repair.workspaces import REGRESSION_PATH, open_candidate_workspace
-from scripts import developer_inbox
+from scripts import developer_inbox, repair_worker
 from scripts.demo_candidate_workspace import hint_demo_replacements
 from repair_test_support import (
     IMAGE_ID, click, describe, docker_preview_url, find, guess, player_reports, ready_state, recover, start_game,
@@ -35,6 +36,14 @@ CASES = {
     "headings": ("The main headings use the same default color.",
                  "Use blue for the title, orange for Settings, and yellow for Make a guess."),
 }
+
+
+def submit_report(game, service, description, expected):
+    click(game, "Report a bug")
+    describe(game, description, expected)
+    click(game, "Submit report")
+    owner = game.session_state["report_code"]
+    return owner, service.list_reports(owner)[0]["id"]
 
 
 def fixture_proposal(case, path):
@@ -194,12 +203,8 @@ def test_rejection_reaches_player_and_developer_without_a_preview(
     monkeypatch.setattr(validation, "run_candidate", lambda *a, **k: pytest.fail("Rejected code must not run"))
 
     game = start_game(timeout=60)
-    click(game, "Report a bug")
     description, expected = "The hint points in the wrong direction.", "It should point toward the secret."
-    describe(game, description, expected)
-    click(game, "Submit report")
-    owner = game.session_state["report_code"]
-    report_id = service.list_reports(owner)[0]["id"]
+    owner, report_id = submit_report(game, service, description, expected)
 
     class FakeProvider:
         def check_configuration(self):
@@ -274,11 +279,7 @@ def test_report_drives_docker_repair_and_review(
     else:
         find(game.button, "Submit Guess 🚀")
     description, expected = CASES[case]
-    click(game, "Report a bug")
-    describe(game, description, expected)
-    click(game, "Submit report")
-    owner = game.session_state["report_code"]
-    report_id = service.list_reports(owner)[0]["id"]
+    owner, report_id = submit_report(game, service, description, expected)
     received = []
     repairs_by_report = {fields: scenario for scenario, fields in CASES.items()}
 
@@ -377,3 +378,65 @@ def test_report_drives_docker_repair_and_review(
         click(history, "Refresh reports")
     [badge] = [item for item in history.markdown if item.value == ":green-badge[Approved]"]
     assert badge.proto.help == "The developer approved this fix for a future update."
+
+
+@pytest.mark.skipif(os.environ.get("GGI_RUN_DOCKER_TESTS") != "1", reason="Requires Docker Desktop and local images")
+def test_live_worker_validates_another_report_while_a_preview_is_playable(
+    player_reports, tmp_path, monkeypatch, docker_preview_url,
+):
+    store, service, _ = player_reports
+    stop = Event()
+    descriptions = {CASES[case][0]: case for case in ("hint", "button")}
+
+    class FakeProvider:
+        def check_configuration(self):
+            pass
+
+        def propose(self, inputs):
+            description = inputs["report"]["description"]
+            with open_candidate_workspace() as baseline:
+                files = fixture_proposal(descriptions[description], baseline.path)
+            proposal = {"disposition": "supported", "finding": description, "files": files}
+            return ProviderReply(json.dumps(proposal), "resp_concurrency_fixture", "fixture")
+
+    def validated(owner, report_id):
+        report = service.get_report(owner, report_id)
+        assert report["investigation_status"] in {"queued", "investigating", "validated"}, report
+        return report["investigation_status"] == "validated"
+
+    first_game = start_game(timeout=60)
+    first_owner, first_id = submit_report(first_game, service, *CASES["hint"])
+    monkeypatch.setattr(repair_worker, "_POLL_SECONDS", 0.1)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(repair_worker._run_live_worker, RepairQueue(store), VerificationStore(store),
+                                 FakeProvider, stop=stop, local_root=tmp_path / "evidence")
+        try:
+            wait_for(lambda: validated(first_owner, first_id), timeout=120)
+            click(first_game, "Refresh reports")
+            click(first_game, "Start preview")
+            first_preview = wait_for(lambda: ready_state(service, first_owner, first_id), timeout=90)
+            play_preview("hint", first_preview["password"], docker_preview_url)
+
+            second_game = start_game(timeout=60)
+            second_owner, second_id = submit_report(second_game, service, *CASES["button"])
+            wait_for(lambda: validated(second_owner, second_id), timeout=120)
+            assert service.preview_state(first_owner, first_id)["id"] == first_preview["id"]
+            play_preview("hint", first_preview["password"], docker_preview_url)
+
+            click(second_game, "Refresh reports")
+            click(second_game, "Start preview")
+            assert any("preview is already in use" in error.value for error in second_game.error)
+            assert service.preview_state(second_owner, second_id)["id"] is None
+
+            click(first_game, "Refresh reports")
+            click(first_game, "Stop preview")
+            wait_for(lambda: service.preview_state(first_owner, first_id)["status"] == "closed", timeout=30)
+            click(second_game, "Start preview")
+            second_preview = wait_for(lambda: ready_state(service, second_owner, second_id), timeout=90)
+            assert second_preview["id"] != first_preview["id"]
+            play_preview("button", second_preview["password"], docker_preview_url)
+        finally:
+            stop.set()
+        future.result(timeout=30)
+    state = service.preview_state(second_owner, second_id)
+    assert state["status"] == "closed" and state["password"] is None
