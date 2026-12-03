@@ -53,7 +53,9 @@ Wait for the worker to print **Repair worker polling for live investigations** b
 3. In **My reports**, choose **Refresh reports** until the report shows **Validated**. Choose **Start preview**, then refresh again for the link and password. Sign in with username `preview`. The preview runs at `http://localhost:8765` and expires after 10 minutes.
 4. Try the same behavior in the preview. A guess above its secret should say **LOWER**. A guess below it should say **HIGHER**. Return to the original game and save **Resolved** or **Still broken**. Saving feedback closes the preview.
 
-For a second live case, submit a new report asking for the exact button label **SUBMIT GUESS ??**. Check both the text and emoji in the preview, then use the button to make a guess.
+You can submit a second report while a preview is open. The worker can validate it while you play. Close the first preview before starting the next one.
+
+For a second live case, submit a new report asking for the exact button label **SUBMIT GUESS 👍**. Check both the text and emoji in the preview, then use the button to make a guess.
 
 To return on another visit, enter your saved recovery code in **My reports** and choose **Restore report history**. The code only opens your own reports. You can also use `python -m scripts.report_history` with the same database and recovery code.
 
