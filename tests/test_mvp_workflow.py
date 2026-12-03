@@ -50,7 +50,23 @@ def submit_report(game, service, description, expected):
 
 def fixture_proposal(case, path):
     if case == "hint":
-        return hint_demo_replacements(path)
+        files = hint_demo_replacements(path)
+        files[REGRESSION_PATH] = """import pytest
+from streamlit.testing.v1 import AppTest
+
+from game_state import new_round
+
+
+@pytest.mark.parametrize(("guess", "message"), [(69, "Go LOWER!"), (42, "Go HIGHER!")])
+def test_wrong_guess_warning_points_toward_secret(guess, message):
+    game = AppTest.from_file("app.py").run()
+    game.session_state["game"] = new_round("Normal", randint=lambda low, high: 68)
+    game.text_input(key="guess_input_Normal").set_value(str(guess))
+    game.button[0].click().run()
+    assert not game.exception
+    assert game.warning[0].value == message
+"""
+        return files
     if case == "attempts_banner":
         source = (path / "app.py").read_text(encoding="utf-8")
         banner = """st.info(

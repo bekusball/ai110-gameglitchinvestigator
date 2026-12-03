@@ -98,7 +98,10 @@ _GAME_REPAIR_INSTRUCTIONS = _repair_instructions(
     + ", ".join(f"st.{member}" for member in sorted(APPROVED_STREAMLIT_MEMBERS))
     + ".\nFor an in-place display refresh, st.empty() can hold an approved message such as info. "
     "Update it after the state changes. Keep diagnostic hooks intact and keep their recorded display values accurate.",
-    "Test the exact requested behavior, including literal UI text, capitalization, and emoji where applicable.",
+    "Test exact UI text, capitalization, and emoji when required by the report. "
+    "For AppTest alerts (for example app.warning[0]), alert.value contains the message text. "
+    "A leading emoji that Streamlit renders as an icon is exposed separately in alert.proto.icon. "
+    "Assert each requested part on the matching field.",
     "For a supported repair, return complete replacements for changed files and use null for unchanged game files.",
 )
 

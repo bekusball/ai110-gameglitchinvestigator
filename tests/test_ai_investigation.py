@@ -159,6 +159,8 @@ def test_provider_uses_one_structured_request_without_tools(transport, provider,
         assert set(allowed.partition(": ")[2].removesuffix(".").split(", ")) == {
             f"st.{member}" for member in APPROVED_STREAMLIT_MEMBERS
         }
+        assert "alert.value contains the message text" in body["instructions"]
+        assert "alert.proto.icon" in body["instructions"]
     assert all(section in body["instructions"] for section in (
         "Role", "Trust boundary", "Allowed inputs and edits", "Prohibited actions",
         "Regression requirements", "Response contract",
