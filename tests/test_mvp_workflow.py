@@ -192,6 +192,13 @@ def test_report_drives_docker_repair_and_review(case, player_reports, tmp_path, 
     assert set(received[0]["source"]) == {"app.py", "game_state.py", "logic_utils.py"}
     assert owner not in json.dumps(received)
     assert service.get_report(owner, report_id)["investigation_status"] == "validated"
+    events = [entry.getMessage().split(" ", 1) for entry in caplog.records
+              if entry.getMessage().startswith("worker.ai_")]
+    assert [event for event, _ in events] == ["worker.ai_request", "worker.ai_decision", "worker.ai_validation"]
+    for _, payload in events:
+        fields = json.loads(payload)
+        assert fields["report_id"] == report_id and fields["attempt"] == 1
+        assert description not in payload and owner not in payload
     credential = tmp_path / "developer-key.json"
     key = developer.initialize_developer_key(credential)
     inbox = developer.DeveloperReportService(store.path, credential_path=credential, local_root=local_root)

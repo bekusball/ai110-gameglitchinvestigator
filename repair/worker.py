@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 import json
 from pathlib import Path
 from threading import Event, Thread
@@ -105,6 +106,7 @@ def _process_live(queue: RepairQueue, claim: Claim, snapshot: dict[str, Any],
             record, _ = run_investigation(
                 report, provider_factory(), evidence_dir=local_root / "ai-investigations",
                 validation_dir=local_root / "validation", before_request=dispatch,
+                progress=partial(queue_event, report_id=claim.report_id, attempt=claim.attempt_number),
             )
         except (OSError, ValueError, WorkspaceError):
             queue.finish(claim, "generation_error" if dispatched else "setup_failed")
@@ -125,8 +127,6 @@ def _process_live(queue: RepairQueue, claim: Claim, snapshot: dict[str, Any],
             outcome = "generation_error"
         queue.finish(claim, outcome, investigation_id=record.run_id,
                      candidate_digest=record.candidate_digest if outcome == "validated" else None)
-        if outcome in ("generation_error", "failed_checks"):
-            queue_event("worker.investigation_failed", report_id=claim.report_id, reason=record.reason)
 
 
 def process_one(queue: RepairQueue, adapter: InvestigationAdapter | None = None, *,

@@ -10,14 +10,14 @@ from tempfile import NamedTemporaryFile
 from typing import Protocol
 from uuid import uuid4
 
+from repair.ai_provider import DECLINE_CATEGORIES, MODEL, Proposal, ProposalError, ProviderError, ProviderReply, parse_proposal
 from repair.diagnostics import GAME_SOURCE_FILES
-
-from repair.ai_provider import MODEL, Proposal, ProposalError, ProviderError, ProviderReply, parse_proposal
 from repair.profiles import RepairProfile
 from repair.proposal_policy import contains_credential
+from repair.queue_log import queue_event
 from repair.runner import CheckSet, run_candidate
-from repair.validation import DEFAULT_EVIDENCE_DIR, ValidationError, validate_candidate
-from repair.workspaces import BASELINE_REVISION, CandidateWorkspace, WorkspaceError, open_candidate_workspace
+from repair.validation import DEFAULT_EVIDENCE_DIR, ValidationError, ValidationEvidence, validate_candidate
+from repair.workspaces import BASELINE_REVISION, REGRESSION_PATH, CandidateWorkspace, WorkspaceError, open_candidate_workspace
 
 
 DEFAULT_INVESTIGATION_DIR = Path(__file__).resolve().parents[1] / ".local" / "ai-investigations"
@@ -111,9 +111,47 @@ def _save(record: InvestigationRecord, directory: Path) -> Path:
     return path
 
 
+def _log_validation(progress: Callable[..., None], evidence: ValidationEvidence) -> None:
+    if evidence.verdict == "validated":
+        progress("worker.ai_validation", result="validated")
+        return
+    reason = evidence.reason or ""
+    if reason.startswith("proposal_policy."):
+        progress("worker.investigation_failed", result="rejected", reason="proposal_policy")
+        return
+    label, _, detail = reason.partition(": ")
+    check = evidence.checks.get(label)
+    if check is None:
+        progress("worker.investigation_failed", result="rejected", reason="validation_checks_failed")
+        return
+    if detail == "Malformed structured pytest evidence.":
+        summary = "malformed_test_evidence"
+    elif check.status != "exited":
+        summary = check.status
+    else:
+        summary = "unexpected_test_result"
+    progress("worker.investigation_failed", result="rejected", check=label, reason=summary)
+
+
+def _generation_failure_reason(status: str, reason: str | None) -> str:
+    detail = reason or ""
+    if detail.startswith("proposal_policy."):
+        return "proposal_policy"
+    if status == "invalid_proposal":
+        return "invalid_response"
+    if "(HTTP 429)" in detail:
+        return "provider_http_429"
+    if detail.startswith("The OpenAI request timed out."):
+        return "provider_timeout"
+    if detail == "OpenAI refused to propose a repair.":
+        return "provider_refusal"
+    return "provider_error"
+
+
 def run_investigation(
     report: HintReport | GameReport, provider: RepairProvider, *, evidence_dir: Path = DEFAULT_INVESTIGATION_DIR,
     validation_dir: Path | None = None, before_request: Callable[[], bool] | None = None,
+    progress: Callable[..., None] = queue_event,
 ) -> tuple[InvestigationRecord, Path]:
     """Propose and validate a repair for a player report or the standalone hint demo."""
     run_id = uuid4().hex
@@ -124,6 +162,7 @@ def run_investigation(
     reply = None
     response_id = None
     proposal = None
+    evidence = None
     evidence_path = None
     candidate_digest = None
     player_report = isinstance(report, GameReport)
@@ -153,6 +192,10 @@ def run_investigation(
                 reason = "The worker no longer owns the report."
             else:
                 status = "provider_error"
+                observations = report.observations.get("recent_guesses", ()) if player_report else report.observations
+                observation_count = len(observations) if isinstance(observations, (list, tuple)) else 0
+                progress("worker.ai_request", model=MODEL, profile=profile.name.lower(),
+                         observations=observation_count, source_files=list(source))
                 reply = provider.propose(inputs)
                 response_id = reply.response_id
                 status = "invalid_proposal"
@@ -160,8 +203,14 @@ def run_investigation(
                 if proposal.files is None:
                     status = "unsupported"
                     reason = "The model declined to propose a repair. See the recorded finding."
+                    category = proposal.finding if proposal.finding in DECLINE_CATEGORIES else "unspecified"
+                    progress("worker.ai_decision", decision="unsupported", category=category)
                 else:
                     status = "validation_rejected"
+                    progress("worker.ai_decision", decision="proposed",
+                             changed_files=[name for name in source
+                                            if name in proposal.files and proposal.files[name] != source[name]],
+                             regression_test=REGRESSION_PATH in proposal.files)
                     evidence, evidence_path = validate_candidate(
                         proposal.files, image_id=image_id, profile=profile,
                         evidence_dir=DEFAULT_EVIDENCE_DIR if validation_dir is None else validation_dir,
@@ -177,6 +226,13 @@ def run_investigation(
         response_id = error.response_id
     except (OSError, UnicodeError, WorkspaceError, ValidationError, ProposalError) as error:
         reason = str(error)
+    if status in ("provider_error", "invalid_proposal"):
+        progress("worker.ai_decision", decision=status, reason=_generation_failure_reason(status, reason))
+    elif evidence is not None:
+        _log_validation(progress, evidence)
+    elif status == "validation_rejected":
+        proposal = None
+        progress("worker.investigation_failed", result="rejected", reason="validation_error")
     record = InvestigationRecord(
         schema_version=profile.value, run_id=run_id, created_at=created_at, revision=BASELINE_REVISION,
         requested_model=MODEL, image_id=image_id, status=status, reason=reason,

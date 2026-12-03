@@ -16,9 +16,11 @@ _HOST = "api.openai.com"
 _TIMEOUT_SECONDS = 45
 _MAX_RESPONSE_BYTES = 128 * 1024
 _HINT_REPAIR_PROPOSAL_FILES = ("logic_utils.py", REGRESSION_PATH)
+DECLINE_CATEGORIES = ("unclear", "outside_game_scope", "unsafe_request", "not_testable")
 
 
 def _repair_instructions(role: str, files: str, regression: str, response: str) -> str:
+    decline_categories = ", ".join(DECLINE_CATEGORIES)
     return f"""Role
 {role}
 
@@ -47,8 +49,8 @@ Use only game modules, pytest, and, for UI tests, AppTest.from_file("app.py").
 
 Response contract
 Return exactly one proposal matching the schema. {response} Keep the finding short and describe the bug.
-For an unclear, out-of-scope, unsafe, or untestable request, return disposition "unsupported", a short generic
-finding without quoting the input, and files null."""
+For a declined request, return disposition "unsupported", files null, and exactly one of these categories
+as the finding: {decline_categories}. Do not quote the input."""
 
 
 _HINT_REPAIR_INSTRUCTIONS = _repair_instructions(
@@ -152,7 +154,8 @@ def parse_proposal(text: str, *, profile: RepairProfile = RepairProfile.HINT_DEM
     if contains_credential(finding):
         raise ProposalError("proposal_policy.credential")
     if data["disposition"] == "unsupported" and files is None:
-        return Proposal("A supported game repair could not be proposed.", None)
+        category = finding.strip()
+        return Proposal(category if category in DECLINE_CATEGORIES else "A supported game repair could not be proposed.", None)
     if len(finding.strip().splitlines()) != 1 or "```" in finding:
         raise ProposalError("proposal_policy.finding")
     if data["disposition"] != "supported" or not isinstance(files, dict):
