@@ -1,6 +1,13 @@
 # Run a repair from report to approval
 
-Use Windows PowerShell, Python 3.12, Docker Desktop in Linux mode with Engine 28 or later, and an OpenAI API key with access to the configured model. Run the commands from the repository root.
+## Prerequisites
+
+The full demo needs Windows because the live worker connects to Docker through a Windows named pipe. The game itself can run on macOS.
+
+- **Windows PowerShell** with two windows open at the repository root, one for the game and one for Docker setup and the worker.
+- **Python 3.12** available through the Windows Python launcher. Check with `py -3.12 --version`.
+- **Docker Desktop** running in Linux container mode with Docker Engine 28 or later and the `desktop-linux` context.
+- **An OpenAI API key** with access to the configured model. Enter it in the worker window when prompted. Live investigations use the paid API.
 
 ## 1. Start the game
 
@@ -14,28 +21,32 @@ $env:GGI_MAX_REPAIR_ATTEMPTS = '1'
 .\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
 ```
 
-## 2. Start the live worker
+## 2. Set up Docker and start the live worker
 
-In a second PowerShell window, [configure the Docker images](#docker-images) and run the worker. The API key stays in that window.
+Open a second PowerShell window at the repository root. Run this entire section in that window.
+
+### Docker images
+
+Build the runner and pull the preview gateway on the first run. Skip either command if its image tag is already available locally.
 
 ```powershell
+docker --context desktop-linux build -t ggi-candidate-runner:v1 sandbox
+docker --context desktop-linux pull caddy:2.11.9-alpine
+```
+
+In the same window, set both image IDs before starting the worker. Use the same database path as the game.
+
+```powershell
+$env:GGI_RUNNER_IMAGE_ID = docker --context desktop-linux image inspect --format '{{.Id}}' ggi-candidate-runner:v1
+$env:GGI_PREVIEW_PROXY_IMAGE_ID = docker --context desktop-linux image inspect --format '{{.Id}}' caddy:2.11.9-alpine
 $env:GGI_REPORT_DATABASE = '.local/mvp-demo.sqlite3'
 $env:OPENAI_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'OpenAI API key' -AsSecureString)).Password
 .\.venv\Scripts\python.exe -m scripts.repair_worker --live
 ```
 
-### Docker images
-
-Build the runner and pull the preview gateway the first time. Reuse the cached images on later runs. Set both image IDs in the terminal that runs the worker or the Docker tests.
-
-```powershell
-docker --context desktop-linux build -t ggi-candidate-runner:step10 sandbox
-docker --context desktop-linux pull caddy:2.11.9-alpine
-$env:GGI_RUNNER_IMAGE_ID = docker --context desktop-linux image inspect --format '{{.Id}}' ggi-candidate-runner:step10
-$env:GGI_PREVIEW_PROXY_IMAGE_ID = docker --context desktop-linux image inspect --format '{{.Id}}' caddy:2.11.9-alpine
-```
-
 ## 3. Report, play, and confirm
+
+Wait for the worker to print **Repair worker polling for live investigations** before submitting a report.
 
 1. Open `http://127.0.0.1:8501`. To reproduce reversed hints, enable **Show hint**, find the secret in **Developer Debug Info**, and make an in-range guess above or below it. Note the wrong direction.
 2. Choose **Report a bug**. Describe what happened and what you expected. The submission notice explains which report details are sent to OpenAI. Save your recovery code and report ID after submitting.
