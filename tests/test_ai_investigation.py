@@ -18,7 +18,7 @@ from scripts import demo_ai_investigation
 
 
 IMAGE_ID = "sha256:" + "a" * 64
-API_KEY = "test-only-api-key"
+API_KEY = "sk-proj-" + "x" * 24
 HINT_FILES = {"logic_utils.py": "def fixed(): pass\n", REGRESSION_PATH: "def test_hint(): assert True\n"}
 HINT_FINDING = "The directions are reversed."
 BUTTON_FINDING = "The submit label differs from the requested text."
@@ -28,6 +28,12 @@ BUTTON_FILES = {
     "logic_utils.py": None,
     REGRESSION_PATH: "def test_label(): pass",
 }
+
+
+@pytest.mark.parametrize("prefix", ["sk-", "sk-proj-", "sk-svcacct-"])
+def test_openai_key_format_accepts_common_prefixes(prefix, monkeypatch):
+    monkeypatch.setattr(ai_provider, "HTTPSConnection", lambda *a, **k: pytest.fail("Format check used HTTPS"))
+    OpenAIGameProvider(f" {prefix}{'ab_9-' * 5}\n").check_configuration()
 
 
 def _proposal(finding, files, *, disposition="supported"):

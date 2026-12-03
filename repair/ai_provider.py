@@ -254,8 +254,13 @@ class _OpenAIRepairProvider:
         self._used = False
 
     def check_configuration(self) -> None:
-        if not self._api_key or not self._api_key.isascii() or any(char.isspace() for char in self._api_key):
+        if not self._api_key:
             raise ProviderError("Set OPENAI_API_KEY in the terminal before starting a live AI repair.")
+        if not re.fullmatch(r"sk-[A-Za-z0-9_-]{20,}", self._api_key):
+            raise ProviderError(
+                "OPENAI_API_KEY has an invalid format. Paste the full OpenAI API key beginning with sk- "
+                "without quotes or a Bearer prefix."
+            )
 
     def propose(self, inputs: dict[str, object]) -> ProviderReply:
         self.check_configuration()

@@ -4,7 +4,7 @@ from threading import Event
 
 import pytest
 
-from repair import preview_worker
+from repair import ai_provider, preview_worker
 from repair.jobs import RepairQueue
 from repair.previews import PREVIEW_URL, PreviewSession
 from repair.storage import StorageError
@@ -81,6 +81,27 @@ def test_live_worker_surfaces_preview_loop_failure(player_reports, monkeypatch):
     with pytest.raises(StorageError, match="Preview worker stopped unexpectedly"):
         repair_worker._run_live_worker(RepairQueue(store), VerificationStore(store), lambda: None, stop=stop)
     assert stop.is_set()
+
+
+@pytest.mark.parametrize("key", [None, "my-dev-key", "sk-proj-abc", "sk-" + "x" * 24 + ".", "Bearer sk-" + "x" * 24])
+def test_cli_live_exits_before_polling_with_invalid_openai_key(tmp_path, monkeypatch, capsys, key):
+    database = tmp_path / "reports.sqlite3"
+    if key is None:
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("OPENAI_API_KEY", key)
+    monkeypatch.setattr(ai_provider, "HTTPSConnection", lambda *a, **k: pytest.fail("Format check used HTTPS"))
+    monkeypatch.setattr(repair_worker, "worker_lock", lambda: pytest.fail("Worker started before key check"))
+
+    assert repair_worker.main(["--live", "--database", str(database)]) == 1
+    output = capsys.readouterr()
+    assert not output.out
+    assert not database.exists()
+    if key is None:
+        assert "Set OPENAI_API_KEY" in output.err
+    else:
+        assert "OPENAI_API_KEY has an invalid format" in output.err
+        assert key not in output.err
 
 
 @pytest.mark.parametrize(("args", "code"), [([], 130), (["--once"], 0), (["--live", "--once"], 0)])
