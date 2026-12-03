@@ -265,10 +265,12 @@ def _authenticated_health(authorization: str) -> bool:
         return False
 
 
-def _wait_until_healthy(password: str) -> None:
+def _wait_until_healthy(password: str, *, checkpoint: Callable[[], None] | None = None) -> None:
     authorization = _authorization(password)
     deadline = monotonic() + 20
     while monotonic() < deadline:
+        if checkpoint is not None:
+            checkpoint()
         try:
             if _health_status()[0] != 401:
                 raise PreviewError("The preview gateway did not require authentication.")
@@ -284,9 +286,12 @@ def _wait_until_healthy(password: str) -> None:
 def open_candidate_preview(
     run_id: str, *, local_root: Path = DEFAULT_LOCAL_ROOT, gateway_image: str | None = None,
     session_id: str | None = None, expected_digest: str | None = None, expires_at: float | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> Iterator[PreviewSession]:
     """Open one validated preview until the foreground caller exits."""
-    artifact = load_validated_artifact(run_id, local_root=local_root)
+    check = checkpoint or (lambda: None)
+    check()
+    artifact = load_validated_artifact(run_id, local_root=local_root, checkpoint=checkpoint)
     if expected_digest is not None and artifact.digest != expected_digest:
         raise PreviewError("The saved candidate does not match the report's validated digest.")
     if (session_id is None) != (expires_at is None):
@@ -302,16 +307,18 @@ def open_candidate_preview(
                 resources.callback(_remove_session_directory, directory)
             workspace = resources.enter_context(open_candidate_workspace(
                 artifact.files, revision=artifact.revision, temp_parent=directory,
-                profile=artifact.profile,
+                profile=artifact.profile, checkpoint=checkpoint,
             ))
             if workspace_digest(workspace.path) != artifact.digest:
                 raise PreviewError("The rebuilt candidate no longer matches the validated digest.")
+            check()
             _check_port_available()
             config = resources.enter_context(TemporaryDirectory(prefix="ggi-preview-", dir=directory))
             client_config = Path(config) / "docker"
             client_config.mkdir()
             docker = _Docker(str(client_config))
             _check_engine(docker, artifact.image_id, gateway_image)
+            check()
             prefix = _managed_prefix(session_id) if session_id is not None else "ggi-preview-" + uuid4().hex
             candidate, proxy = f"{prefix}-game", f"{prefix}-gateway"
             back, front = f"{prefix}-back", f"{prefix}-front"
@@ -330,13 +337,16 @@ def open_candidate_preview(
             caddyfile = Path(config) / "Caddyfile"
             caddyfile.write_text(_gateway_config(candidate, hashed.decode("ascii")), encoding="utf-8")
 
+            check()
             resources.callback(_remove, docker, "network", back)
             docker.call(
                 "network", "create", "--label", _LABEL, "--driver", "bridge", "--ipv6=false", "--internal",
                 "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated", back,
             )
+            check()
             resources.callback(_remove, docker, "network", front)
             docker.call("network", "create", "--label", _LABEL, "--driver", "bridge", "--ipv6=false", front)
+            check()
             resources.callback(_remove, docker, "container", candidate)
             docker.call(
                 *_container_args(candidate, back, "768m", "1", "64"),
@@ -347,7 +357,9 @@ def open_candidate_preview(
                 "-B", "-m", "streamlit", "run", "/candidate/app.py", "--server.address", "0.0.0.0",
                 "--server.port", "8501", "--server.headless", "true", "--server.fileWatcherType", "none",
             )
+            check()
             docker.call("container", "start", candidate)
+            check()
             resources.callback(_remove, docker, "container", proxy)
             entrypoint = ("--entrypoint", "caddy", gateway_image)
             if expires_at is not None:
@@ -364,9 +376,12 @@ def open_candidate_preview(
                 "--tmpfs", "/config:rw,nosuid,nodev,noexec,size=1m,mode=1777",
                 *entrypoint, "run", "--config", "/etc/caddy/Caddyfile",
             )
+            check()
             docker.call("network", "connect", back, proxy)
+            check()
             docker.call("container", "start", proxy)
-            _wait_until_healthy(password)
+            _wait_until_healthy(password, checkpoint=checkpoint)
+            check()
             yield PreviewSession(PREVIEW_URL, PREVIEW_USER, password)
     except (OSError, RunnerError, WorkspaceError, ValidationError) as error:
         raise PreviewError(str(error)) from None

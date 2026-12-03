@@ -116,21 +116,32 @@ class RecordingDocker:
         return b""
 
 
-@pytest.mark.parametrize("condition", ["cancellation", "startup", "stopped_game"])
+@pytest.mark.parametrize("condition", ["cancellation", "startup", "startup_shutdown", "stopped_game"])
 def test_removes_only_its_resources_on_failure_or_cancellation(verified_records, monkeypatch, condition):
     docker = RecordingDocker(fail_start=condition == "startup")
     monkeypatch.setattr(previews, "_Docker", lambda _: docker)
     monkeypatch.setattr(previews, "_check_port_available", lambda: None)
-    monkeypatch.setattr(previews, "_wait_until_healthy", lambda _: None)
+    monkeypatch.setattr(previews, "_wait_until_healthy", lambda *a, **k: None)
     monkeypatch.setattr(previews, "sleep", lambda _: None)
     monkeypatch.setattr(previews, "_authenticated_health", lambda _: False)
     expected = {
         "cancellation": pytest.raises(KeyboardInterrupt),
         "startup": pytest.raises(previews.PreviewError, match="port is already allocated"),
+        "startup_shutdown": pytest.raises(KeyboardInterrupt),
         "stopped_game": pytest.raises(previews.PreviewError, match="game stopped responding"),
     }
+
+    def checkpoint():
+        if condition == "startup_shutdown" and docker.calls:
+            last = docker.calls[-1]
+            if last[:2] == ("container", "start") and last[-1].endswith("-game"):
+                raise KeyboardInterrupt
+
     with expected[condition]:
-        with previews.open_candidate_preview(RUN_ID, local_root=verified_records, gateway_image=IMAGE_ID) as session:
+        with previews.open_candidate_preview(
+            RUN_ID, local_root=verified_records, gateway_image=IMAGE_ID, checkpoint=checkpoint,
+        ) as session:
+            assert condition != "startup_shutdown"
             assert session.password and session.password not in repr(session)
             if condition == "stopped_game":
                 session.wait()
@@ -139,16 +150,17 @@ def test_removes_only_its_resources_on_failure_or_cancellation(verified_records,
     created_networks = [call[-1] for call in docker.calls if call[:2] == ("network", "create")]
     created_containers = [call[call.index("--name") + 1] for call in docker.calls
                           if call[:2] == ("container", "create")]
-    assert len(created_networks) == len(created_containers) == 2
+    assert len(created_networks) == 2
+    assert len(created_containers) == (1 if condition == "startup_shutdown" else 2)
     candidate_create = next(call for call in docker.calls if created_containers[0] in call and "--mount" in call)
     _, source, *_ = next(csv.reader([candidate_create[candidate_create.index("--mount") + 1]]))
     assert not Path(source.removeprefix("src=")).exists()
-    assert docker.calls[-4:] == [
-        ("container", "rm", "--force", "--volumes", created_containers[1]),
-        ("container", "rm", "--force", "--volumes", created_containers[0]),
+    removals = [
+        *(("container", "rm", "--force", "--volumes", name) for name in reversed(created_containers)),
         ("network", "rm", created_networks[1]),
         ("network", "rm", created_networks[0]),
     ]
+    assert docker.calls[-len(removals):] == removals
 
 
 def _request(path, *, auth=None, host=None, origin=None, fetch_site=None, user_navigation=False):

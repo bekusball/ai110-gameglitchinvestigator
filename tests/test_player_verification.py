@@ -111,6 +111,46 @@ def test_preview_expiry_revokes_credentials_and_releases_the_slot(player_reports
     assert request.id != state["id"] and verification.ready(request.id, "next-password")
 
 
+@pytest.mark.parametrize("during", ["startup", "ready"])
+def test_preview_worker_stops_and_cleans_up_on_shutdown(player_reports, monkeypatch, during):
+    store, service, owner = player_reports
+    report_id = submit(service, owner)
+    validate_next(store)
+    service.start_preview(owner, report_id)
+    verification = VerificationStore(store)
+    stop, started, cleaned = Event(), Event(), Event()
+
+    @contextmanager
+    def preview(_run_id, *, checkpoint, **_kwargs):
+        started.set()
+        try:
+            if during == "startup":
+                assert stop.wait(5)
+                checkpoint()
+            yield PreviewSession(PREVIEW_URL, "preview", "shutdown-fixture-password")
+        finally:
+            assert service.preview_state(owner, report_id)["password"] is None
+            cleaned.set()
+
+    monkeypatch.setattr(preview_worker, "open_candidate_preview", preview)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        result = executor.submit(preview_worker.process_preview, verification, stop=stop)
+        try:
+            assert started.wait(5)
+            if during == "ready":
+                assert wait_for(lambda: ready_state(service, owner, report_id))
+            stop.set()
+            assert result.result(timeout=5)
+        finally:
+            stop.set()
+            state = service.preview_state(owner, report_id)
+            service.stop_preview(owner, report_id, state["id"])
+    state = service.preview_state(owner, report_id)
+    assert cleaned.is_set() and state["status"] == "closed" and state["password"] is None
+    if during == "startup":
+        assert state["ready_at"] is None
+
+
 def test_developer_preview_is_private_and_respects_the_shared_slot(player_reports, verified_records):
     store, service, owner = player_reports
     report_id = submit(service, owner)

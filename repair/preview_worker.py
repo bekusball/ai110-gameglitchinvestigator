@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import os
 from pathlib import Path
+from threading import Event
 from time import monotonic, sleep, time
 
 from repair.previews import DEFAULT_LOCAL_ROOT, PreviewError, cleanup_managed_preview, open_candidate_preview
@@ -33,19 +34,35 @@ def worker_lock(root: Path = DEFAULT_LOCAL_ROOT) -> Iterator[None]:
         yield
 
 
-def process_preview(store: VerificationStore, *, local_root: Path = DEFAULT_LOCAL_ROOT) -> bool:
+class _PreviewStopped(Exception):
+    """A shutdown request interrupted preview startup."""
+
+
+def process_preview(
+    store: VerificationStore, *, local_root: Path = DEFAULT_LOCAL_ROOT, stop: Event | None = None,
+) -> bool:
     """Handle a pending preview, returning after it closes or startup fails."""
+    if stop is not None and stop.is_set():
+        return False
     request = store.claim()
     if request is None:
         return False
     result = "failed"
     cleaned = False
+
+    def checkpoint() -> None:
+        if stop is not None and stop.is_set():
+            raise _PreviewStopped
+
     try:
+        checkpoint()
         with open_candidate_preview(
             request.investigation_id, local_root=local_root, session_id=request.id,
             expected_digest=request.candidate_digest, expires_at=request.expires_at,
+            checkpoint=checkpoint if stop is not None else None,
         ) as session:
             try:
+                checkpoint()
                 if store.ready(request.id, session.password):
                     check_at = monotonic() + 5
                     failures = 0
@@ -55,8 +72,13 @@ def process_preview(store: VerificationStore, *, local_root: Path = DEFAULT_LOCA
                             if failures >= 3:
                                 break
                             check_at = monotonic() + 5
-                        sleep(0.5)
-                    if time() >= request.expires_at:
+                        if stop is None:
+                            sleep(0.5)
+                        elif stop.wait(0.5):
+                            break
+                    if stop is not None and stop.is_set():
+                        result = "closed"
+                    elif time() >= request.expires_at:
                         result = "expired"
                     elif failures < 3:
                         result = "closed"
@@ -64,6 +86,9 @@ def process_preview(store: VerificationStore, *, local_root: Path = DEFAULT_LOCA
                     result = "closed"
             finally:
                 store.revoke(request.id)
+        cleaned = True
+    except _PreviewStopped:
+        result = "closed"
         cleaned = True
     except PreviewError as error:
         queue_event("preview.failed", preview_id=request.id, reason=str(error))
