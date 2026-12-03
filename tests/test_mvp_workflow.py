@@ -1,4 +1,4 @@
-"""Play four independently proposed repairs through the local MVP."""
+"""Exercise successful and rejected player repairs through the local MVP."""
 
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
@@ -8,30 +8,53 @@ import re
 
 import pytest
 
-from repair import dashboard, developer, preview_worker, worker
+from repair import dashboard, developer, investigation, preview_worker, validation, worker
 from repair.ai_provider import ProviderReply
 from repair.jobs import RepairQueue
-from repair.previews import PREVIEW_URL
+from repair.runner import CheckResult, CheckSet
 from repair.verification import VerificationStore
 from repair.workspaces import REGRESSION_PATH, open_candidate_workspace
 from scripts import developer_inbox
 from scripts.demo_candidate_workspace import hint_demo_replacements
 from repair_test_support import (
-    click, describe, find, guess, player_reports, ready_state, recover, start_game, wait_for, wait_for_report_details,
+    IMAGE_ID, click, describe, docker_preview_url, find, guess, player_reports, ready_state, recover, start_game,
+    wait_for, wait_for_report_details,
 )
 
 
+HEADING_COLORS = {
+    "🎮 Game Glitch Investigator": "blue",
+    "Settings": "orange",
+    "Make a guess": "yellow",
+}
 CASES = {
     "hint": ("Guessing too high gives the wrong direction.", "A high guess should say Go LOWER."),
     "button": ("The submit button has the wrong case and icon.", "The label should be exactly SUBMIT GUESS 👍."),
     "score": ("I gained five points from an incorrect high guess.", "An incorrect high guess should deduct five points."),
     "attempts": ("Normal mode ended after seven wrong guesses.", "Allow seven wrong guesses before ending on the eighth."),
+    "headings": ("The main headings use the same default color.",
+                 "Use blue for the title, orange for Settings, and yellow for Make a guess."),
 }
 
 
 def fixture_proposal(case, path):
     if case == "hint":
         return hint_demo_replacements(path)
+    if case == "headings":
+        source = (path / "app.py").read_text(encoding="utf-8")
+        expected = tuple(f":{color}[{heading}]" for heading, color in HEADING_COLORS.items())
+        for original, styled in zip(HEADING_COLORS, expected, strict=True):
+            assert source.count(f'"{original}"') == 1
+            source = source.replace(f'"{original}"', f'"{styled}"')
+        regression = f"""
+from streamlit.testing.v1 import AppTest
+
+def test_heading_colors():
+    game = AppTest.from_file("app.py").run()
+    assert not game.exception
+    assert (game.title[0].value, game.sidebar.header[0].value, game.subheader[0].value) == {expected!r}
+"""
+        return {"app.py": source, REGRESSION_PATH: regression.lstrip()}
     if case == "button":
         name = "app.py"
         old, new = "Submit Guess 🚀", "SUBMIT GUESS 👍"
@@ -73,13 +96,13 @@ def test_normal_allows_eight_guesses():
     return {name: source.replace(old, new), REGRESSION_PATH: regression.lstrip()}
 
 
-def play_preview(case, password):
+def play_preview(case, password, url):
     from streamlit.proto.BackMsg_pb2 import BackMsg
     from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
     from websockets.sync.client import connect
 
     credentials = b64encode(f"preview:{password}".encode()).decode()
-    with connect(f"{PREVIEW_URL.replace('http:', 'ws:')}/_stcore/stream", origin=PREVIEW_URL,
+    with connect(f"{url.replace('http:', 'ws:')}/_stcore/stream", origin=url,
                  additional_headers={"Authorization": f"Basic {credentials}"}, proxy=None, open_timeout=5) as socket:
         def rerun(widgets=()):
             action = BackMsg()
@@ -107,6 +130,10 @@ def play_preview(case, password):
             return "\n".join(element.alert.body for element in elements if element.HasField("alert"))
 
         elements = rerun()
+        if case == "headings":
+            headings = [element.heading.body for element in elements if element.HasField("heading")]
+            assert all(f":{color}[{heading}]" in headings for heading, color in HEADING_COLORS.items())
+
         def secret_from(elements):
             return int(re.search(r"Secret:\s*\x60?(\d+)", markdown(elements))[1])
 
@@ -142,9 +169,94 @@ def play_preview(case, password):
             assert "Go " in alerts(first)
 
 
+@pytest.mark.parametrize(("disposition", "status", "message", "terminal_event", "terminal_fields"), [
+    ("unsupported", "unsupported", "The AI could not propose a testable repair for this report.",
+     "worker.ai_decision", {"decision": "unsupported", "category": "not_testable"}),
+    ("supported", "attempts_exhausted", "The candidate did not pass validation.",
+     "worker.investigation_failed", {"result": "rejected", "reason": "proposal_policy"}),
+])
+def test_rejection_reaches_player_and_developer_without_a_preview(
+    player_reports, tmp_path, monkeypatch, caplog, disposition, status, message, terminal_event, terminal_fields,
+):
+    store, service, _ = player_reports
+    local_root = tmp_path / "evidence"
+    monkeypatch.setenv("GGI_RUNNER_IMAGE_ID", IMAGE_ID)
+    monkeypatch.setenv("GGI_MAX_REPAIR_ATTEMPTS", "1")
+    caplog.set_level("INFO", logger="repair.queue")
+    preflight_calls = []
+
+    def preflight(workspace, check, *, image_id):
+        assert check is CheckSet.ORDINARY
+        preflight_calls.append(workspace.revision)
+        return CheckResult(image_id, "exited", exit_code=0)
+
+    monkeypatch.setattr(investigation, "run_candidate", preflight)
+    monkeypatch.setattr(validation, "run_candidate", lambda *a, **k: pytest.fail("Rejected code must not run"))
+
+    game = start_game(timeout=60)
+    click(game, "Report a bug")
+    description, expected = "The hint points in the wrong direction.", "It should point toward the secret."
+    describe(game, description, expected)
+    click(game, "Submit report")
+    owner = game.session_state["report_code"]
+    report_id = service.list_reports(owner)[0]["id"]
+
+    class FakeProvider:
+        def check_configuration(self):
+            pass
+
+        def propose(self, inputs):
+            assert inputs["report"]["description"] == description
+            if disposition == "unsupported":
+                proposal = {"disposition": disposition, "finding": "not_testable", "files": None}
+            else:
+                proposal = {"disposition": disposition, "finding": "Fixture proposal.", "files": {
+                    "logic_utils.py": inputs["source"]["logic_utils.py"] + "\nimport pathlib\n",
+                    REGRESSION_PATH: "def test_fixture(): assert True\n",
+                }}
+            return ProviderReply(json.dumps(proposal), "resp_fixture", "fixture")
+
+    assert worker.process_one(RepairQueue(store), provider_factory=FakeProvider, local_root=local_root)
+    assert len(preflight_calls) == 1
+    assert service.get_report(owner, report_id)["investigation_status"] == status
+
+    click(game, "Refresh reports")
+    assert any(caption.value == message for caption in game.caption)
+    assert all(button.label != "Start preview" for button in game.button)
+    assert all(item.value != ":green-badge[Approved]" for item in game.markdown)
+    assert not preview_worker.process_preview(VerificationStore(store), local_root=local_root)
+
+    [record_path] = (local_root / "ai-investigations").glob("*.json")
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    if disposition == "supported":
+        assert record["proposal"] is None
+        assert record["reason"] == "proposal_policy.unapproved_import"
+    else:
+        assert record["proposal"] == {"finding": "not_testable", "files": None}
+    assert record["candidate_digest"] is None
+    [payload] = [json.loads(entry.getMessage().split(" ", 1)[1]) for entry in caplog.records
+                 if entry.getMessage().startswith(terminal_event + " ")]
+    assert payload == {"report_id": report_id, "attempt": 1, **terminal_fields}
+
+    key_path = tmp_path / "developer-key.json"
+    key = developer.initialize_developer_key(key_path)
+    inbox = developer.DeveloperReportService(store.path, credential_path=key_path, local_root=local_root)
+    monkeypatch.setattr(dashboard, "DeveloperReportService", lambda: inbox)
+    find(game.sidebar.toggle, "Developer dashboard").set_value(True).run()
+    find(game.text_input, "Developer key").set_value(key)
+    click(game, "Unlock dashboard")
+    find(game.checkbox, "Validated only").uncheck().run()
+    find(game.selectbox, "Report").select(report_id).run()
+    wait_for_report_details(game)
+    assert any(caption.value == "A validated candidate is not available for this report." for caption in game.caption)
+    assert {"Approve", "Reject", "Start review preview"}.isdisjoint(button.label for button in game.button)
+
+
 @pytest.mark.skipif(os.environ.get("GGI_RUN_DOCKER_TESTS") != "1", reason="Requires Docker Desktop and local images")
 @pytest.mark.parametrize("case", CASES)
-def test_report_drives_docker_repair_and_review(case, player_reports, tmp_path, monkeypatch, capsys, caplog):
+def test_report_drives_docker_repair_and_review(
+    case, player_reports, tmp_path, monkeypatch, capsys, caplog, docker_preview_url,
+):
     caplog.set_level("INFO", logger="repair.queue")
     store, service, _ = player_reports
     local_root = tmp_path / "evidence"
@@ -218,7 +330,7 @@ def test_report_drives_docker_repair_and_review(case, player_reports, tmp_path, 
                 click(review, "Refresh dashboard")
                 wait_for_report_details(review)
                 assert find(review.get("link_button"), "Open review preview")
-                play_preview(case, review_session["password"])
+                play_preview(case, review_session["password"], docker_preview_url)
                 click(review, "Approve")
                 assert review.dataframe[0].value["Decision"].tolist() == ["Approved"]
                 assert service.preview_state(owner, report_id)["password"] is None
@@ -238,7 +350,7 @@ def test_report_drives_docker_repair_and_review(case, player_reports, tmp_path, 
             session = wait_for(lambda: ready_state(service, owner, report_id), timeout=90)
             click(game, "Refresh reports")
             assert find(game.get("link_button"), "Open private preview")
-            play_preview(case, session["password"])
+            play_preview(case, session["password"], docker_preview_url)
             find(game.radio, "Did this fix the bug?").set_value("Resolved")
             click(game, "Save feedback")
         finally:

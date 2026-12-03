@@ -15,7 +15,9 @@ from repair.runner import RunnerError
 from repair.profiles import RepairProfile
 from repair.validation import required_check_exits
 from repair.workspaces import REGRESSION_PATH
-from repair_test_support import IMAGE_ID, RUN_ID, VALIDATION_ID, player_report_records, records, update_record, verified_records
+from repair_test_support import (
+    IMAGE_ID, RUN_ID, VALIDATION_ID, docker_preview_url, player_report_records, records, update_record, verified_records,
+)
 
 
 def test_loads_the_recorded_candidate_and_validation_identity(records):
@@ -168,9 +170,8 @@ def _request(path, *, auth=None, host=None, origin=None, fetch_site=None, user_n
         connection.close()
 
 
-def test_docker_preview_auth_isolation_and_cleanup(verified_records, monkeypatch):
-    if os.environ.get("GGI_RUN_DOCKER_TESTS") != "1":
-        pytest.skip("Set GGI_RUN_DOCKER_TESTS=1 to exercise the real preview.")
+@pytest.mark.skipif(os.environ.get("GGI_RUN_DOCKER_TESTS") != "1", reason="Requires Docker Desktop and local images")
+def test_docker_preview_auth_isolation_and_cleanup(verified_records, monkeypatch, docker_preview_url):
     from websockets.exceptions import InvalidStatus
     from websockets.sync.client import connect
 
@@ -193,6 +194,7 @@ def test_docker_preview_auth_isolation_and_cleanup(verified_records, monkeypatch
 
         before = resources()
         with previews.open_candidate_preview(RUN_ID, local_root=verified_records) as session:
+            assert session.url == docker_preview_url
             active = resources()
             candidate, = [name for name in active[0] - before[0] if name.endswith("-game")]
             auth = "Basic " + b64encode(f"{session.username}:{session.password}".encode()).decode()

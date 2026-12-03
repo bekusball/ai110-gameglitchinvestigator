@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 import pytest
 
@@ -119,9 +120,10 @@ def test_cleanup_failure_reports_container_for_recovery(tmp_path):
 
 
 @pytest.fixture
-def docker_probe(tmp_path):
+def docker_probe(tmp_path, monkeypatch):
     if os.environ.get("GGI_RUN_DOCKER_TESTS") != "1":
         pytest.skip("Set GGI_RUN_DOCKER_TESTS=1 to verify the real Docker Desktop engine")
+    monkeypatch.setattr(runner, "_LABEL", f"io.ggi.runner-test={uuid4().hex}")
     workspace = tmp_path / "candidate"
     probe = workspace / REGRESSION_PATH
     probe.parent.mkdir(parents=True)

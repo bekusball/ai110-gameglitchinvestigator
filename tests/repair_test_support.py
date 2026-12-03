@@ -2,8 +2,10 @@
 
 import json
 from pathlib import Path
+import socket
 from time import monotonic, sleep
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -116,6 +118,21 @@ def player_reports(tmp_path, monkeypatch):
     monkeypatch.setenv("GGI_REPORT_DATABASE", str(store.path))
     service = ReportService(store)
     return store, service, service.create_identity()
+
+
+@pytest.fixture
+def docker_preview_url(monkeypatch):
+    from repair import dashboard, previews, report_ui
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    url = f"http://localhost:{port}"
+    monkeypatch.setattr(previews, "PREVIEW_PORT", port)
+    monkeypatch.setattr(previews, "_LABEL", f"io.ggi.preview-test={uuid4().hex}")
+    for module in (previews, dashboard, report_ui):
+        monkeypatch.setattr(module, "PREVIEW_URL", url)
+    return url
 
 
 def ready_state(service, code, report_id):

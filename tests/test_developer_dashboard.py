@@ -71,7 +71,8 @@ def test_settings_switch_locks_dashboard_and_preserves_the_round(dashboard_data,
     find(game.text_input, "Developer key")
 
 
-def test_dashboard_switching_reports_cancels_the_inflight_read(dashboard_data, monkeypatch):
+@pytest.mark.parametrize("action", ["switch", "clear", "close"])
+def test_dashboard_cancels_the_inflight_read(dashboard_data, monkeypatch, action):
     from repair import dashboard
 
     service, key, _, first, second = dashboard_data
@@ -102,10 +103,19 @@ def test_dashboard_switching_reports_cancels_the_inflight_read(dashboard_data, m
         assert any(message.value == "Loading report details…" for message in game.info)
         assert not any(caption.value == f"Report {first}" for caption in game.caption)
 
-        find(game.selectbox, "Report").select(second).run()
+        if action == "switch":
+            find(game.selectbox, "Report").select(second).run()
+        elif action == "clear":
+            find(game.selectbox, "Report").set_value(None).run()
+        else:
+            click(game, "Close dashboard")
         assert interrupted.wait(5)
-        wait_for_report_details(game)
-        assert any(caption.value == f"Report {second}" for caption in game.caption)
+        if action == "switch":
+            wait_for_report_details(game)
+            assert any(caption.value == f"Report {second}" for caption in game.caption)
+        else:
+            assert not any(message.value == "Loading report details…" for message in game.info)
+            assert {"Approve", "Reject", "Start review preview"}.isdisjoint(button.label for button in game.button)
         assert not any(caption.value == f"Report {first}" for caption in game.caption)
     finally:
         cleanup.set()

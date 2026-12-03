@@ -4,7 +4,7 @@ from threading import Event
 
 import pytest
 
-from repair import preview_worker
+from repair import preview_worker, reporting
 from repair.developer import DeveloperReportService, InvalidDeveloperKeyError, ReviewError, initialize_developer_key
 from repair.jobs import RepairQueue
 from repair.previews import PREVIEW_URL, PreviewSession, load_validated_artifact
@@ -68,6 +68,47 @@ def test_worker_wipes_credentials_and_reconciles_only_recorded_preview(player_re
     preview_worker.reconcile_previews(verification)
     assert removed == [request.id]
     assert service.preview_state(owner, report_id)["password"] is None
+
+
+def test_preview_expiry_revokes_credentials_and_releases_the_slot(player_reports, monkeypatch):
+    store, service, owner = player_reports
+    first = submit(service, owner)
+    validate_next(store)
+    second = submit(service, owner, submission_id="second")
+    validate_next(store)
+    now = 1000.0
+    verification = VerificationStore(store, clock=lambda: now)
+    monkeypatch.setattr(reporting, "VerificationStore", lambda _: verification)
+    monkeypatch.setattr(preview_worker, "time", lambda: now)
+    service.start_preview(owner, first)
+    closed = []
+
+    def advance(_seconds):
+        nonlocal now
+        state = service.preview_state(owner, first)
+        assert state["password"] == "expiring-password"
+        now = state["expires_at"]
+        assert service.preview_state(owner, first)["password"] is None
+
+    @contextmanager
+    def preview(_run_id, *, session_id, **_kwargs):
+        try:
+            yield PreviewSession(PREVIEW_URL, "preview", "expiring-password")
+        finally:
+            state = service.preview_state(owner, first)
+            assert state["status"] == "stopping" and state["password"] is None
+            closed.append(session_id)
+
+    monkeypatch.setattr(preview_worker, "sleep", advance)
+    monkeypatch.setattr(preview_worker, "open_candidate_preview", preview)
+    assert preview_worker.process_preview(verification)
+    state = service.preview_state(owner, first)
+    assert state["status"] == "expired" and state["password"] is None
+    assert closed == [state["id"]]
+    service.start_preview(owner, second)
+    request = verification.claim()
+    assert request is not None and request.id == service.preview_state(owner, second)["id"]
+    assert request.id != state["id"] and verification.ready(request.id, "next-password")
 
 
 def test_developer_preview_is_private_and_respects_the_shared_slot(player_reports, verified_records):
