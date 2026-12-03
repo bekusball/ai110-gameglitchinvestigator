@@ -21,7 +21,7 @@ $env:GGI_RUN_DOCKER_TESTS = '1'
 .\.venv\Scripts\python.exe -m pytest tests/test_mvp_workflow.py tests/test_candidate_preview.py -q
 ```
 
-The five successful report scenarios cover reversed hints, the exact **SUBMIT GUESS 👍** label, incorrect scoring, the eight-guess limit, and heading colors. The ordinary suite also checks how a model decline and a policy rejection appear to players and developers. Use the [live walkthrough](mvp-demo.md) to exercise OpenAI with a real API key.
+The six successful report scenarios cover reversed hints, the exact **SUBMIT GUESS 👍** label, incorrect scoring, the eight-guess limit, immediate attempts-counter updates, and heading colors. The ordinary suite also checks how a model decline and a policy rejection appear to players and developers. Use the [live walkthrough](mvp-demo.md) to exercise OpenAI with a real API key.
 
 ## Reproduction cases
 

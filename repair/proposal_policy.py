@@ -45,11 +45,11 @@ _RESTRICTED_FIXTURES = {
     "pytestconfig", "request", "tmp_path", "tmp_path_factory", "tmpdir", "tmpdir_factory",
 }
 _GAME_STATE_FIELDS = {"game", "diagnostic_events"}
-_STREAMLIT_ATTRS = {
+APPROVED_STREAMLIT_MEMBERS = frozenset({
     "set_page_config", "title", "caption", "sidebar", "header", "subheader", "selectbox", "text_input",
     "number_input", "slider", "checkbox", "radio", "button", "columns", "container", "divider",
-    "session_state", "expander", "write", "text", "info", "warning", "success", "error", "balloons", "rerun",
-}
+    "session_state", "expander", "empty", "write", "text", "info", "warning", "success", "error", "balloons", "rerun",
+})
 
 
 class ProposalPolicyError(ValueError):
@@ -110,10 +110,10 @@ def _check_streamlit_access(tree: ast.Module) -> None:
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     for node, parent in parents.items():
         if isinstance(node, ast.Name) and node.id == "st":
-            if not (isinstance(parent, ast.Attribute) and parent.attr in _STREAMLIT_ATTRS):
+            if not (isinstance(parent, ast.Attribute) and parent.attr in APPROVED_STREAMLIT_MEMBERS):
                 raise ProposalPolicyError("restricted_streamlit")
         if isinstance(node, ast.Attribute) and node.attr == "sidebar":
-            if not (isinstance(parent, ast.Attribute) and parent.attr in _STREAMLIT_ATTRS):
+            if not (isinstance(parent, ast.Attribute) and parent.attr in APPROVED_STREAMLIT_MEMBERS):
                 raise ProposalPolicyError("restricted_streamlit")
         if isinstance(node, ast.Attribute) and node.attr == "session_state":
             field = None

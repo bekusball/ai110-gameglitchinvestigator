@@ -7,7 +7,7 @@ import re
 
 from repair.diagnostics import GAME_SOURCE_FILES
 from repair.profiles import RepairProfile
-from repair.proposal_policy import contains_credential
+from repair.proposal_policy import APPROVED_STREAMLIT_MEMBERS, contains_credential
 from repair.workspaces import REGRESSION_PATH
 
 
@@ -92,7 +92,12 @@ _GAME_REPAIR_SCHEMA = {
 }
 _GAME_REPAIR_INSTRUCTIONS = _repair_instructions(
     "Investigate the behavior the player describes in this number-guessing game.",
-    "Edit only app.py, game_state.py, or logic_utils.py, and supply candidate_tests/test_regression.py.",
+    "Edit only app.py, game_state.py, or logic_utils.py, and supply candidate_tests/test_regression.py.\n"
+    "Player reports may describe behavior in everyday language. Choose the implementation using the supplied source.\n"
+    "Use only these Streamlit members on st and st.sidebar: "
+    + ", ".join(f"st.{member}" for member in sorted(APPROVED_STREAMLIT_MEMBERS))
+    + ".\nFor an in-place display refresh, st.empty() can hold an approved message such as info. "
+    "Update it after the state changes. Keep diagnostic hooks intact and keep their recorded display values accurate.",
     "Test the exact requested behavior, including literal UI text, capitalization, and emoji where applicable.",
     "For a supported repair, return complete replacements for changed files and use null for unchanged game files.",
 )

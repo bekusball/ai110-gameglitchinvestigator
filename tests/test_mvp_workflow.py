@@ -33,6 +33,8 @@ CASES = {
     "button": ("The submit button has the wrong case and icon.", "The label should be exactly SUBMIT GUESS 👍."),
     "score": ("I gained five points from an incorrect high guess.", "An incorrect high guess should deduct five points."),
     "attempts": ("Normal mode ended after seven wrong guesses.", "Allow seven wrong guesses before ending on the eighth."),
+    "attempts_banner": ("The attempts counter is not counting properly.",
+                        "The attempts counter should decrease immediately after I submit a wrong guess."),
     "headings": ("The main headings use the same default color.",
                  "Use blue for the title, orange for Settings, and yellow for Make a guess."),
 }
@@ -49,6 +51,34 @@ def submit_report(game, service, description, expected):
 def fixture_proposal(case, path):
     if case == "hint":
         return hint_demo_replacements(path)
+    if case == "attempts_banner":
+        source = (path / "app.py").read_text(encoding="utf-8")
+        banner = """st.info(
+    f"Guess a number between {low} and {high}. "
+    f"Attempts left: {displayed_attempts_left}"
+)"""
+        hook = "    st.session_state.diagnostic_events = record_guess("
+        assert source.count(banner) == source.count(hook) == 1
+        source = source.replace(banner, "attempts_banner = st.empty()\n" + banner.replace("st.info", "attempts_banner.info"))
+        source = source.replace(
+            hook,
+            "    displayed_attempts_left = attempt_limit - state[\"attempts\"]\n"
+            "    " + banner.replace("st.info", "attempts_banner.info").replace("\n", "\n    ") + "\n" + hook,
+        )
+        regression = """
+from streamlit.testing.v1 import AppTest
+
+def test_attempts_banner_updates_after_a_wrong_guess():
+    game = AppTest.from_file("app.py").run()
+    assert not game.exception
+    before = int(game.info[0].value.rsplit(":", 1)[1])
+    value = "2" if game.session_state.game["secret"] == 1 else "1"
+    game.text_input[0].set_value(value)
+    game.button[0].click().run()
+    assert not game.exception
+    assert int(game.info[0].value.rsplit(":", 1)[1]) == before - 1
+"""
+        return {"app.py": source, REGRESSION_PATH: regression.lstrip()}
     if case == "headings":
         source = (path / "app.py").read_text(encoding="utf-8")
         expected = tuple(f":{color}[{heading}]" for heading, color in HEADING_COLORS.items())
@@ -166,6 +196,10 @@ def play_preview(case, password, url):
         first = rerun(submission)
         if case == "hint":
             assert ("Go LOWER!" if value > secret else "Go HIGHER!") in alerts(first)
+        elif case == "attempts_banner":
+            initial = int(re.search(r"Attempts left: (\d+)", alerts(elements))[1])
+            observed = re.findall(r"Attempts left: (\d+)", alerts(first))
+            assert observed[-1] == str(initial - 1)
         elif case == "score":
             after = rerun(((field.id, str(value)),))
             assert re.search(r"Score:\s*\x60?-5\b", markdown(after))

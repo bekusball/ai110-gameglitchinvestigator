@@ -216,6 +216,16 @@ def test_credential_like_pytest_parameters_keep_distinct_safe_identities():
         parse([cases[0], cases[0]])
 
 
+def test_policy_allows_updating_an_in_place_game_banner():
+    from repair.proposal_policy import check_proposal_files
+    from repair.workspaces import read_pinned_game_sources
+
+    pinned = read_pinned_game_sources({"app.py": ""})
+    app = pinned["app.py"].replace("st.info(\n", "attempts_banner = st.empty()\nattempts_banner.info(\n", 1)
+    assert app != pinned["app.py"]
+    check_proposal_files({"app.py": app}, profile=RepairProfile.PLAYER_REPORT, pinned=pinned)
+
+
 def test_policy_guards_the_approved_app_as_well_as_file_paths():
     from repair.proposal_policy import ProposalPolicyError, check_proposal_files
     from repair.workspaces import read_pinned_game_sources

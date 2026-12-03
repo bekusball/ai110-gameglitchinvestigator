@@ -11,6 +11,7 @@ from repair import ai_provider, investigation
 from repair.ai_provider import OpenAIGameProvider, OpenAIHintProvider, ProposalError, ProviderError, parse_proposal
 from repair.investigation import SYNTHETIC_HINT_REPORT, HintObservation
 from repair.profiles import RepairProfile
+from repair.proposal_policy import APPROVED_STREAMLIT_MEMBERS
 from repair.runner import CaseReport, CheckResult, CheckSet, PytestReport, _Docker
 from repair.workspaces import BASELINE_REVISION, REGRESSION_PATH, CandidateWorkspace
 from scripts import demo_ai_investigation
@@ -146,6 +147,12 @@ def test_provider_uses_one_structured_request_without_tools(transport, provider,
     assert output_format["name"] == schema_name and output_format["strict"] is True
     assert set(output_format["schema"]["properties"]["files"]["anyOf"][0]["properties"]) == files.keys()
     assert report_text not in body["instructions"]
+    if profile is RepairProfile.PLAYER_REPORT:
+        allowed = next(line for line in body["instructions"].splitlines()
+                       if line.startswith("Use only these Streamlit members"))
+        assert set(allowed.partition(": ")[2].removesuffix(".").split(", ")) == {
+            f"st.{member}" for member in APPROVED_STREAMLIT_MEMBERS
+        }
     assert all(section in body["instructions"] for section in (
         "Role", "Trust boundary", "Allowed inputs and edits", "Prohibited actions",
         "Regression requirements", "Response contract",
