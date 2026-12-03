@@ -1,7 +1,7 @@
 """Serve a validated demo candidate through a private local gateway."""
 
 from base64 import b64encode
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from errno import EADDRINUSE
@@ -20,9 +20,10 @@ from uuid import uuid4
 
 from repair.ai_provider import ProposalError, _unique_object, parse_proposal
 from repair.profiles import RepairProfile
+from repair.proposal_policy import ProposalPolicyError, check_proposal_files
 from repair.runner import RunnerError, _Docker, _IMAGE_ID, _readonly_bind
 from repair.validation import ValidationError, required_check_exits, workspace_digest
-from repair.workspaces import BASELINE_REVISION, WorkspaceError, open_candidate_workspace
+from repair.workspaces import BASELINE_REVISION, WorkspaceError, open_candidate_workspace, read_pinned_game_sources
 
 
 DEFAULT_LOCAL_ROOT = Path(__file__).resolve().parents[1] / ".local"
@@ -88,7 +89,9 @@ def _read_record(path: Path) -> dict:
     return record
 
 
-def load_validated_artifact(run_id: str, *, local_root: Path = DEFAULT_LOCAL_ROOT) -> ValidatedArtifact:
+def load_validated_artifact(
+    run_id: str, *, local_root: Path = DEFAULT_LOCAL_ROOT, checkpoint: Callable[[], None] | None = None,
+) -> ValidatedArtifact:
     """Load the pinned source identity and replacements from the linked local records."""
     if _RUN_ID.fullmatch(run_id) is None:
         raise PreviewError("Use the 32-character ID of a saved investigation.")
@@ -136,6 +139,12 @@ def load_validated_artifact(run_id: str, *, local_root: Path = DEFAULT_LOCAL_ROO
     except (ProposalError, RecursionError):
         raise PreviewError("The saved candidate files do not meet the proposal contract.") from None
     assert files is not None
+    try:
+        check_proposal_files(files, profile=profile, pinned=read_pinned_game_sources(files, checkpoint=checkpoint))
+    except ProposalPolicyError as error:
+        raise PreviewError(f"The saved candidate is blocked by the proposal policy ({error}).") from None
+    except (WorkspaceError, UnicodeError):
+        raise PreviewError("Could not read the pinned game source for the proposal policy.") from None
     return ValidatedArtifact(BASELINE_REVISION, image_id, digest, files, checks, profile)
 
 

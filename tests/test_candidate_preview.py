@@ -69,6 +69,15 @@ def test_rejects_missing_test_evidence(records):
         previews.load_validated_artifact(RUN_ID, local_root=records)
 
 
+def test_legacy_candidate_is_checked_against_current_policy(records):
+    update_record(records, "ai-investigations", RUN_ID, proposal={
+        "finding": "Fixture repair.",
+        "files": {"logic_utils.py": "import pathlib\n", REGRESSION_PATH: "def test_hint(): assert True\n"},
+    })
+    with pytest.raises(previews.PreviewError, match=r"proposal_policy\.unapproved_import"):
+        previews.load_validated_artifact(RUN_ID, local_root=records)
+
+
 def test_modified_proposal_is_rejected_before_docker(verified_records, monkeypatch):
     def unexpected_docker(config):
         pytest.fail("The launcher must verify the candidate digest before Docker access.")

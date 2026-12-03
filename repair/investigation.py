@@ -14,6 +14,7 @@ from repair.diagnostics import GAME_SOURCE_FILES
 
 from repair.ai_provider import MODEL, Proposal, ProposalError, ProviderError, ProviderReply, parse_proposal
 from repair.profiles import RepairProfile
+from repair.proposal_policy import contains_credential
 from repair.runner import CheckSet, run_candidate
 from repair.validation import DEFAULT_EVIDENCE_DIR, ValidationError, validate_candidate
 from repair.workspaces import BASELINE_REVISION, CandidateWorkspace, WorkspaceError, open_candidate_workspace
@@ -144,16 +145,15 @@ def run_investigation(
                         raise ValidationError(result.reason or "The original game did not pass its preflight checks.")
                 else:
                     _preflight_hint_baseline(baseline, image_id)
-            if before_request is not None and not before_request():
+            inputs = {"report": asdict(report), "revision": BASELINE_REVISION, "source": source}
+            if contains_credential(json.dumps(inputs, ensure_ascii=False)):
+                reason = "proposal_policy.credential"
+            elif before_request is not None and not before_request():
                 status = "claim_lost"
                 reason = "The worker no longer owns the report."
             else:
                 status = "provider_error"
-                reply = provider.propose({
-                    "report": asdict(report),
-                    "revision": BASELINE_REVISION,
-                    "source": source,
-                })
+                reply = provider.propose(inputs)
                 response_id = reply.response_id
                 status = "invalid_proposal"
                 proposal = parse_proposal(reply.text, profile=profile)
@@ -169,6 +169,8 @@ def run_investigation(
                     status = evidence.verdict if evidence.verdict == "validated" else "validation_rejected"
                     if status == "validated":
                         candidate_digest = evidence.candidate_digest
+                    else:
+                        proposal = None
                     reason = evidence.reason
     except ProviderError as error:
         reason = str(error)

@@ -229,7 +229,8 @@ class DeveloperReportService:
     def _load_review_artifact(self, candidate: sqlite3.Row, *,
                               checkpoint: Callable[[], None] | None = None) -> tuple[ValidatedArtifact, str]:
         try:
-            artifact = load_validated_artifact(candidate["investigation_id"], local_root=self._local_root)
+            artifact = load_validated_artifact(candidate["investigation_id"], local_root=self._local_root,
+                                               checkpoint=checkpoint)
             with open_candidate_workspace(artifact.files, revision=artifact.revision, profile=artifact.profile,
                                           checkpoint=checkpoint) as workspace:
                 if checkpoint is not None:

@@ -11,7 +11,7 @@ import pytest
 
 from repair import validation
 from repair.profiles import RepairProfile
-from repair.runner import CaseReport, CheckResult, CheckSet, PytestReport, RunnerError, _extract_report
+from repair.runner import CaseReport, CheckResult, CheckSet, PytestReport, RunnerError, _extract_report, _safe_output
 from repair.workspaces import BASELINE_REVISION, REGRESSION_PATH, CandidateWorkspace
 
 
@@ -169,6 +169,66 @@ def test_missing_regression_is_rejected_before_running_any_checks(prepared, monk
     evidence, _ = validation.validate_candidate({"logic_utils.py": "fixed\n"}, evidence_dir=evidence_dir)
     assert evidence.verdict == "rejected"
     assert evidence.reason == "A new regression test is required."
+
+
+@pytest.mark.parametrize(("file", "source", "rule"), [
+    ("logic_utils.py", "import pathlib\n", "unapproved_import"),
+    (REGRESSION_PATH, 'def test_fixture():\n    open("fixture.txt")\n', "restricted_capability"),
+    (REGRESSION_PATH, 'from streamlit.testing.v1 import AppTest\nAppTest.from_file("fixture.py")\n',
+     "restricted_test_api"),
+    (REGRESSION_PATH, "def pytest_fixture_hook(): pass\n", "protected_binding"),
+    (REGRESSION_PATH, "import pytest\npytest.main()\n", "restricted_test_api"),
+    (REGRESSION_PATH, "def test_fixture(monkeypatch): pass\n", "restricted_test_api"),
+    ("logic_utils.py", 'label = "<iframe>"\n', "unsafe_output"),
+])
+def test_policy_rejects_before_any_candidate_execution(prepared, monkeypatch, file, source, rule):
+    _, evidence_dir = prepared
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A proposal policy rejection must happen before running checks")
+
+    monkeypatch.setattr(validation, "run_candidate", unexpected)
+    evidence, _ = validation.validate_candidate(REPLACEMENTS | {file: source}, evidence_dir=evidence_dir)
+    assert evidence.verdict == "rejected"
+    assert evidence.reason == f"proposal_policy.{rule}"
+    assert not evidence.checks
+
+
+def test_runner_diagnostics_redact_recognized_credentials():
+    fixture = "ggi_dev_" + "a" * 64
+    assert _safe_output(f"fixture output {fixture}\n".encode()) == "fixture output [credential removed]\n"
+
+
+def test_credential_like_pytest_parameters_keep_distinct_safe_identities():
+    prefix = "tests/test_reporting.py::test_credentials"
+    credentials = ["ggi_" + character * 64 for character in "ab"]
+    cases = [[f"{prefix}[{credential}]", "passed"] for credential in credentials]
+
+    def parse(entries):
+        evidence = {"version": 1, "collection_errors": 0, "cases": entries}
+        report, _ = _extract_report(b"GGI_PYTEST_EVIDENCE_V1 " + json.dumps(evidence).encode())
+        return {case.nodeid for case in report.cases}
+
+    ids = parse(cases)
+    assert ids == parse(cases[::-1]) and len(ids) == 2
+    assert all(nodeid.startswith(prefix) and all(value not in nodeid for value in credentials) for nodeid in ids)
+    with pytest.raises(RunnerError, match="Malformed"):
+        parse([cases[0], cases[0]])
+
+
+def test_policy_guards_the_approved_app_as_well_as_file_paths():
+    from repair.proposal_policy import ProposalPolicyError, check_proposal_files
+    from repair.workspaces import read_pinned_game_sources
+
+    pinned = read_pinned_game_sources({"app.py": ""})
+    app = pinned["app.py"]
+    for source, rule in (
+        (app.replace("render_reporting(state, st.session_state.diagnostic_events)", ""), "protected_hooks"),
+        (app + '\nst.text(st.session_state["report_code"])\n', "restricted_session_state"),
+        (app + '\nst.write("<b>fixture</b>", unsafe_allow_html=True)\n', "unsafe_ui"),
+    ):
+        with pytest.raises(ProposalPolicyError, match=rf"proposal_policy\.{rule}"):
+            check_proposal_files({"app.py": source}, profile=RepairProfile.PLAYER_REPORT, pinned=pinned)
 
 
 @pytest.mark.parametrize("payload", [

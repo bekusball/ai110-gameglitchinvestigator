@@ -3,6 +3,7 @@
 import csv
 from dataclasses import dataclass, replace
 from enum import Enum
+from hashlib import sha256
 from io import StringIO
 import json
 import os
@@ -16,6 +17,7 @@ from typing import Literal
 import unicodedata
 from uuid import uuid4
 
+from repair.proposal_policy import contains_credential, redact_credentials
 from repair.workspaces import CandidateWorkspace, REGRESSION_PATH
 
 
@@ -146,7 +148,14 @@ def _extract_report(data: bytes) -> tuple[PytestReport, bytes]:
             if not isinstance(case, list) or len(case) != 2:
                 raise ValueError
             nodeid, outcome = case
-            if not isinstance(nodeid, str) or not nodeid or nodeid in seen:
+            if not isinstance(nodeid, str) or not nodeid:
+                raise ValueError
+            if contains_credential(nodeid):
+                # Pytest includes parameter values in IDs. Keep distinct cases
+                # comparable across runs without recording those values.
+                fingerprint = sha256(nodeid.encode("utf-8", errors="surrogatepass")).hexdigest()
+                nodeid = f"{redact_credentials(nodeid)}#{fingerprint}"
+            if nodeid in seen:
                 raise ValueError
             if not isinstance(outcome, str) or outcome not in {"passed", "assertion_failure", "skipped", "xfail", "error"}:
                 raise ValueError
@@ -158,7 +167,7 @@ def _extract_report(data: bytes) -> tuple[PytestReport, bytes]:
 
 
 def _safe_output(data: bytes) -> str:
-    decoded = data[:_OUTPUT_BYTES].decode("utf-8", errors="replace").replace("\r\n", "\n")
+    decoded = redact_credentials(data.decode("utf-8", errors="replace")).replace("\r\n", "\n")
     escaped = "".join(
         ascii(char)[1:-1] if char not in "\t\n" and unicodedata.category(char).startswith("C") else char
         for char in decoded

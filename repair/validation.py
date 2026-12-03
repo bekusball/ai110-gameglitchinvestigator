@@ -11,7 +11,9 @@ import stat
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
+from repair.diagnostics import GAME_SOURCE_FILES
 from repair.profiles import RepairProfile
+from repair.proposal_policy import ProposalPolicyError, check_proposal_files
 from repair.runner import CheckResult, CheckSet, ORDINARY_TEST_PATHS, TRUSTED_HINT_PATH, run_candidate
 from repair.workspaces import BASELINE_REVISION, REGRESSION_PATH, CandidateWorkspace, WorkspaceError, open_candidate_workspace
 
@@ -196,24 +198,27 @@ def validate_candidate(
         regression = edits.get(REGRESSION_PATH)
         if not isinstance(regression, str) or not regression.strip():
             raise ValidationError("A new regression test is required.")
-        with (
-            open_candidate_workspace({REGRESSION_PATH: regression}, profile=profile) as baseline,
-            open_candidate_workspace(edits, profile=profile) as candidate,
-        ):
-            if baseline.revision != BASELINE_REVISION or candidate.revision != BASELINE_REVISION:
-                raise ValidationError("Both workspaces must use the pinned baseline revision.")
-            baseline_digest = workspace_digest(baseline.path)
-            candidate_digest = workspace_digest(candidate.path)
-            test_digests = {name: _digest_files(baseline.path, paths) for name, paths in inputs.items()}
-            if any(test_digests[name] != _digest_files(candidate.path, paths) for name, paths in inputs.items()):
-                raise ValidationError("The baseline and candidate must use identical tests.")
-            for check in check_sets:
-                original = _run_check(baseline, check, "baseline", image_id, checks)
-                repaired = _run_check(candidate, check, "candidate", image_id, checks)
-                _verify_pair(check, original, repaired)
-            if baseline_digest != workspace_digest(baseline.path) or candidate_digest != workspace_digest(candidate.path):
-                raise ValidationError("A workspace changed while tests were running.")
-    except (OSError, WorkspaceError, ValidationError) as error:
+        with open_candidate_workspace({REGRESSION_PATH: regression}, profile=profile) as baseline:
+            pinned = {
+                name: (baseline.path / name).read_text(encoding="utf-8")
+                for name in GAME_SOURCE_FILES if name in edits
+            }
+            check_proposal_files(edits, profile=profile, pinned=pinned)
+            with open_candidate_workspace(edits, profile=profile) as candidate:
+                if baseline.revision != BASELINE_REVISION or candidate.revision != BASELINE_REVISION:
+                    raise ValidationError("Both workspaces must use the pinned baseline revision.")
+                baseline_digest = workspace_digest(baseline.path)
+                candidate_digest = workspace_digest(candidate.path)
+                test_digests = {name: _digest_files(baseline.path, paths) for name, paths in inputs.items()}
+                if any(test_digests[name] != _digest_files(candidate.path, paths) for name, paths in inputs.items()):
+                    raise ValidationError("The baseline and candidate must use identical tests.")
+                for check in check_sets:
+                    original = _run_check(baseline, check, "baseline", image_id, checks)
+                    repaired = _run_check(candidate, check, "candidate", image_id, checks)
+                    _verify_pair(check, original, repaired)
+                if baseline_digest != workspace_digest(baseline.path) or candidate_digest != workspace_digest(candidate.path):
+                    raise ValidationError("A workspace changed while tests were running.")
+    except (OSError, UnicodeError, WorkspaceError, ValidationError, ProposalPolicyError) as error:
         reason = str(error)
     evidence = ValidationEvidence(
         schema_version=profile.value, run_id=run_id, created_at=created_at, revision=BASELINE_REVISION, image_id=image_id,

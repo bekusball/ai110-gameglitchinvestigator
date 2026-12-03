@@ -10,6 +10,7 @@ from typing import Any, Protocol
 from repair.diagnostics import matches_pinned_game, repair_observations
 from repair.investigation import GameReport, RepairProvider, run_investigation
 from repair.jobs import Claim, RepairQueue, WorkerOutcome
+from repair.proposal_policy import contains_credential
 from repair.queue_log import queue_event
 from repair.reporting import reject_pasted_credentials
 from repair.storage import AI_NOTICE_VERSION, StorageBusyError, StorageError
@@ -147,7 +148,8 @@ def process_one(queue: RepairQueue, adapter: InvestigationAdapter | None = None,
         queue_event("worker.received", **delivery, invalid_snapshot=True)
         queue.finish(claim, "setup_failed")
         return True
-    queue_event("worker.received", **delivery, **({"snapshot": snapshot} if show_payloads else {}))
+    log_snapshot = show_payloads and not contains_credential(claim.snapshot_json)
+    queue_event("worker.received", **delivery, **({"snapshot": snapshot} if log_snapshot else {}))
     if provider_factory is not None:
         _process_live(queue, claim, snapshot, provider_factory, local_root or Path(__file__).resolve().parents[1] / ".local")
         return True

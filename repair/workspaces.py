@@ -87,6 +87,17 @@ def _git(repository: Path, *args: str, error: str, checkpoint: Callable[[], None
         raise WorkspaceError(error) from None
 
 
+def read_pinned_game_sources(
+    files: Mapping[str, str], *, checkpoint: Callable[[], None] | None = None,
+) -> dict[str, str]:
+    """Read the pinned counterpart of each proposed game file without exporting a workspace."""
+    return {
+        name: _git(_REPOSITORY, "show", f"{BASELINE_REVISION}:{name}",
+                   error="Could not read the pinned game source.", checkpoint=checkpoint).decode("utf-8")
+        for name in _GAME_FILES if name in files
+    }
+
+
 def _tree_files(repository: Path, revision: str, checkpoint: Callable[[], None] | None) -> dict[str, str]:
     if not isinstance(revision, str) or _COMMIT_ID.fullmatch(revision) is None:
         raise WorkspaceError("Pinned revision must be a full Git commit ID.")
